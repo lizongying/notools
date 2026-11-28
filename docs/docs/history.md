@@ -7,6 +7,19 @@ sidebar_position: 2
 本頁面收錄 Nolang 各版本的發布紀錄，與倉庫根目錄的 `HISTORY.md` 保持一致。
 
 
+## v0.1.48
+
+- fix(nosync): read Win32 structure fields by fixed-width byte comparison so embedded NUL bytes no longer truncate `stat` results
+- fix(nosync): write test files through the platform I/O helper so Windows file creation no longer depends on deprecated POSIX open flags
+- fix(nosync): split reads and writes into 64 KiB chunks to respect the Windows single-call I/O limit
+- fix(nosync): build `FindFirstFileW` patterns with character indices and a one-shot branch, removing the Unicode-path infinite loop
+- fix(nosync): read and write `FILETIME` low/high halves in little-endian order
+- fix(nosync): treat two empty relative paths as equal so the transfer root is not mistaken for a newly appeared entry
+- fix(nosync): support dangling symlinks via `GENERIC_READ` reparse-point handles and 16-bit name offsets
+- fix(nosync): stop treating `SYMLINK_FLAG_RELATIVE` as a directory flag; derive link type from `FILE_ATTRIBUTE_DIRECTORY`
+- fix(nosync): delete a destination reparse point when Windows `MoveFileExW` refuses a cross-type symlink replace, then retry
+- ci(nosync): add a Windows-only native diagnostic workflow with a bounded runtime and reversed error annotations
+
 ## v0.1.47
 
 - fix(nosync): stop dropping UTF-7 decoded bytes so Windows `stat` reads Win32 structure fields correctly
