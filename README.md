@@ -10,6 +10,7 @@ Unix 常用命令行工具集，使用 [Nolang](https://github.com/lizongying/no
 - 友好的错误处理
 - 内含纯 Nolang Git 实现（`nogit/` 子项目），不依赖系统 `git` 二进制
 - 内含纯 Nolang 图像处理工具库（`noimg/` 子项目），支持 9 种格式读写与 55+ 种图像操作
+- 内含纯 Nolang JSON 处理工具（`nojq/` 子项目），兼容 jq 1.7
 - 内含纯 Nolang Python 包管理器（`nouv/` 子项目），兼容 uv/pip 接口，管理 Python 项目生命周期
 - 内含纯 Nolang Node.js 包管理器（`nonpm/` 子项目），兼容 pnpm 接口，支持虚拟存储与隔离 node_modules
 - 内含纯 Nolang 自主 LLM 智能体 CLI（`noagent/` 子项目），OpenAI 兼容接口、工具调用、SSE 流式输出与会话持久化
@@ -20,27 +21,28 @@ Unix 常用命令行工具集，使用 [Nolang](https://github.com/lizongying/no
 
 直接从 [GitHub Releases](https://github.com/lizongying/notools/releases) 下载对应平台的已编译好二进制文件，无需安装编译器。
 
-六个独立工具各自构建，可按需下载：
+各独立工具各自构建，可按需下载：
 
 | 工具 | 说明 |
 |------|------|
 | `notools` | Unix 常用命令行工具集（193 个命令） |
 | `nogit` | 纯 Nolang Git 实现（不依赖系统 `git`） |
 | `noimg` | 纯 Nolang 图像处理工具库（9 种格式、55+ 种操作） |
+| `nojq` | 纯 Nolang JSON 处理工具（兼容 jq 1.7） |
 | `nouv` | 纯 Nolang Python 包管理器（兼容 uv/pip） |
 | `nonpm` | 纯 Nolang Node.js 包管理器（兼容 pnpm） |
 | `noagent` | 纯 Nolang 自主 LLM 智能体 CLI（OpenAI 兼容、工具调用、流式） |
 
 支持的平台：
 
-| 平台 | notools | nogit | noimg | nouv | nonpm | noagent |
-|------|---------|-------|-------|------|-------|---------|
-| Linux amd64 | `notools-linux-amd64-v0.1.38` | `nogit-linux-amd64-v0.1.38` | `noimg-linux-amd64-v0.1.38` | `nouv-linux-amd64-v0.1.38` | `nonpm-linux-amd64-v0.1.38` | `noagent-linux-amd64-v0.1.38` |
-| Linux arm64 | `notools-linux-arm64-v0.1.38` | `nogit-linux-arm64-v0.1.38` | `noimg-linux-arm64-v0.1.38` | `nouv-linux-arm64-v0.1.38` | `nonpm-linux-arm64-v0.1.38` | `noagent-linux-arm64-v0.1.38` |
-| macOS amd64 | `notools-darwin-amd64-v0.1.38` | `nogit-darwin-amd64-v0.1.38` | `noimg-darwin-amd64-v0.1.38` | `nouv-darwin-amd64-v0.1.38` | `nonpm-darwin-amd64-v0.1.38` | `noagent-darwin-amd64-v0.1.38` |
-| macOS arm64 | `notools-darwin-arm64-v0.1.38` | `nogit-darwin-arm64-v0.1.38` | `noimg-darwin-arm64-v0.1.38` | `nouv-darwin-arm64-v0.1.38` | `nonpm-darwin-arm64-v0.1.38` | `noagent-darwin-arm64-v0.1.38` |
-| Windows amd64 | `notools-windows-amd64-v0.1.38.exe` | `nogit-windows-amd64-v0.1.38.exe` | `noimg-windows-amd64-v0.1.38.exe` | `nouv-windows-amd64-v0.1.38.exe` | `nonpm-windows-amd64-v0.1.38.exe` | `noagent-windows-amd64-v0.1.38.exe` |
-| Windows arm64 | `notools-windows-arm64-v0.1.38.exe` | `nogit-windows-arm64-v0.1.38.exe` | `noimg-windows-arm64-v0.1.38.exe` | `nouv-windows-arm64-v0.1.38.exe` | `nonpm-windows-arm64-v0.1.38.exe` | `noagent-windows-arm64-v0.1.38.exe` |
+| 平台 | notools | nogit | noimg | nojq | nouv | nonpm | noagent |
+|------|---------|-------|-------|------|------|-------|---------|
+| Linux amd64 | `notools-linux-amd64-v0.1.38` | `nogit-linux-amd64-v0.1.38` | `noimg-linux-amd64-v0.1.38` | `nojq-linux-amd64-v0.1.38` | `nouv-linux-amd64-v0.1.38` | `nonpm-linux-amd64-v0.1.38` | `noagent-linux-amd64-v0.1.38` |
+| Linux arm64 | `notools-linux-arm64-v0.1.38` | `nogit-linux-arm64-v0.1.38` | `noimg-linux-arm64-v0.1.38` | `nojq-linux-arm64-v0.1.38` | `nouv-linux-arm64-v0.1.38` | `nonpm-linux-arm64-v0.1.38` | `noagent-linux-arm64-v0.1.38` |
+| macOS amd64 | `notools-darwin-amd64-v0.1.38` | `nogit-darwin-amd64-v0.1.38` | `noimg-darwin-amd64-v0.1.38` | `nojq-darwin-amd64-v0.1.38` | `nouv-darwin-amd64-v0.1.38` | `nonpm-darwin-amd64-v0.1.38` | `noagent-darwin-amd64-v0.1.38` |
+| macOS arm64 | `notools-darwin-arm64-v0.1.38` | `nogit-darwin-arm64-v0.1.38` | `noimg-darwin-arm64-v0.1.38` | `nojq-darwin-arm64-v0.1.38` | `nouv-darwin-arm64-v0.1.38` | `nonpm-darwin-arm64-v0.1.38` | `noagent-darwin-arm64-v0.1.38` |
+| Windows amd64 | `notools-windows-amd64-v0.1.38.exe` | `nogit-windows-amd64-v0.1.38.exe` | `noimg-windows-amd64-v0.1.38.exe` | `nojq-windows-amd64-v0.1.38.exe` | `nouv-windows-amd64-v0.1.38.exe` | `nonpm-windows-amd64-v0.1.38.exe` | `noagent-windows-amd64-v0.1.38.exe` |
+| Windows arm64 | `notools-windows-arm64-v0.1.38.exe` | `nogit-windows-arm64-v0.1.38.exe` | `noimg-windows-arm64-v0.1.38.exe` | `nojq-windows-arm64-v0.1.38.exe` | `nouv-windows-arm64-v0.1.38.exe` | `nonpm-windows-arm64-v0.1.38.exe` | `noagent-windows-arm64-v0.1.38.exe` |
 
 文件名中的 `-v0.1.38` 是版本号后缀，下载时替换为目标版本即可。
 
@@ -57,6 +59,10 @@ chmod +x nogit && sudo mv nogit /usr/local/bin/
 # noimg
 curl -fsSL -o noimg https://github.com/lizongying/notools/releases/download/v0.1.38/noimg-linux-amd64-v0.1.38
 chmod +x noimg && sudo mv noimg /usr/local/bin/
+
+# nojq
+curl -fsSL -o nojq https://github.com/lizongying/notools/releases/download/v0.1.38/nojq-linux-amd64-v0.1.38
+chmod +x nojq && sudo mv nojq /usr/local/bin/
 
 # nouv
 curl -fsSL -o nouv https://github.com/lizongying/notools/releases/download/v0.1.38/nouv-linux-amd64-v0.1.38
@@ -75,7 +81,7 @@ chmod +x noagent && sudo mv noagent /usr/local/bin/
 
 ### 方式二：从源码构建
 
-六个子项目各自独立构建：
+各子项目各自独立构建：
 
 ```bash
 # 克隆项目
@@ -93,6 +99,10 @@ cp nogit/dist/nogit /usr/local/bin/nogit
 # 构建 noimg
 cd noimg && no build && cd ..
 cp noimg/dist/noimg /usr/local/bin/noimg
+
+# 构建 nojq
+cd nojq && no build && cd ..
+cp nojq/dist/nojq /usr/local/bin/nojq
 
 # 构建 nouv
 cd nouv && no build && cd ..
@@ -123,7 +133,7 @@ cp noagent/dist/noagent /usr/local/bin/noagent
 
 ### 预编 AST 包（作为 Nolang 依赖）
 
-每个 Release 都为全部 8 个子项目发布与平台无关的 `<name>-ast.zip`（需 Nolang v0.4.40+）：`notools-ast.zip`、`nogit-ast.zip`、`noimg-ast.zip`、`nojq-ast.zip`、`nouv-ast.zip`、`nonpm-ast.zip`、`noagent-ast.zip`、`nosync-ast.zip`。其中 `nojq` 只发布 AST 包，不发布二进制。
+每个 Release 都为全部 8 个子项目发布与平台无关的 `<name>-ast.zip`（需 Nolang v0.4.40+）：`notools-ast.zip`、`nogit-ast.zip`、`noimg-ast.zip`、`nojq-ast.zip`、`nouv-ast.zip`、`nonpm-ast.zip`、`noagent-ast.zip`、`nosync-ast.zip`；8 个子项目同时都发布 6 平台二进制。
 
 ```bash
 no add nogit:v0.1.41@github.com/lizongying/notools

@@ -32,7 +32,7 @@
 | `nosync/` | rsync 式本地增量同步（校验和、delta 复用、links/mtime） | `main.no`；`dist/nosync` |
 | `compiler-issues/` | 编译器缺陷的最小复现与回归守卫（`.no` 可直接单独构建） | 见该目录 `README.md` |
 | `docs/` | Docusaurus 文档站；`docs/design/option-unified.md` 是 option 迁移的语料侧权威 | — |
-| `scripts/smoke.sh` | 本地 smoke 套件，镜像 CI 的七个发布目标 | `scripts/smoke.sh [--build] [suite...]` |
+| `scripts/smoke.sh` | 本地 smoke 套件，镜像 CI 的八个发布目标 | `scripts/smoke.sh [--build] [suite...]` |
 | `.github/workflows/build.yml` | tag push 触发：变更检测 → 7 目标 × 6 平台交叉编译 → smoke → Release | — |
 | `.agents/skills/`、`.agents/rules/` | 由根 `make sync-agents` 从 nolang 仓库稀疏同步；本地改动要想到上游 | — |
 | `.agents/plans/`、`.agents/specs/` | AI 产出的计划 / 规格落盘目录（见 §1.5） | — |
@@ -40,8 +40,8 @@
 | `Makefile` | 只有 `sync-agents` / `help`；**没有** `make no` / `make test` | — |
 | `tests/`、`tmp/`、`bin/`、`dist/` | gitignored 的一次性产物 / 复现目录 | — |
 
-注意：CI / smoke 覆盖 **7 个发布子项目**（`notools nogit noimg nouv nonpm noagent nosync`，
-各自 6 个目标平台），`workspace.noml` 登记 **8 个包**；`nojq` 只产出 AST 包，不构建二进制。
+注意：CI / smoke 覆盖 **8 个发布子项目**（`notools nogit noimg nojq nouv nonpm noagent nosync`，
+各自 6 个目标平台），与 `workspace.noml` 登记的 **8 个包** 一致；每个子项目同时产出 AST 包。
 全部 8 个包都通过 `no pack` 发布 `<name>-ast.zip`，供 `no add` 按模块导入。
 
 ### 1.2 包、入口与导入
@@ -69,7 +69,7 @@ cd <subproject> && "$NO" build        # 产物落在 <subproject>/dist/<name>
 NOLANG_AST_CACHE_OFF=1 "$NO" vet <file>   # 编译器变动 / A-B 对照时关磁盘 AST 缓存
 "$NO" run <subproject>/tests/test.no  # 有统一测试入口的子项目（nojq / nosync）
 "$NO" run <subproject>/tests/test-xxx.no  # 其余子项目按测试档逐个跑
-scripts/smoke.sh --build              # 重建 7 个发布目标并跑 smoke
+scripts/smoke.sh --build              # 重建 8 个发布目标并跑 smoke
 scripts/smoke.sh nogit noimg          # 只跑指定套件（针对已构建二进制）
 ```
 

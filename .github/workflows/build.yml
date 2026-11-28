@@ -8,7 +8,7 @@ name: Build
 #   3. sed 注入 VERSION（从 tag 提取，去掉 v 前缀）
 #   4. no build 交叉编译 6 个目标平台（按需构建），产物名追加 -v<版本> 后缀
 #      例如 notools-darwin-amd64-v0.1.38 / notools-windows-amd64-v0.1.38.exe
-#      每个子项目同时用 no pack 产出 <name>-ast.zip；nojq 只产出 AST 包
+#      每个子项目同时用 no pack 产出 <name>-ast.zip
 #   5. 对产物运行 smoke test 验证正确性
 #   6. tag 推送时发布 GitHub Release（跳过的子项目从上一个 release 继承）
 #
@@ -765,6 +765,149 @@ jobs:
           path: dist/noimg-*
           if-no-files-found: warn
 
+  # ── 构建 nojq ───────────────────────────────────────────────────
+  build-nojq:
+    needs: detect-changes
+    if: needs.detect-changes.outputs.needs-nojq == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 1
+
+      # nojq 的 VERSION 是所兼容的 jq 版本串（见 main.no），保持原样；
+      # 本次 release 的版本号由产物文件名 -v<tag> 承载。
+      - name: Build nojq for multiple platforms
+        id: build
+        uses: lizongying/nolang/.github/actions/build-nolang@main
+        with:
+          version: "v0.4.40"
+          entry: nojq/main.no
+          pack: "true"
+          pack-entry: nojq
+          name: nojq
+          targets: >-
+            linux/amd64,
+            linux/arm64,
+            darwin/amd64,
+            darwin/arm64,
+            windows/amd64,
+            windows/arm64
+          cc: zig
+          windows-pdb: "false"
+          fail-on-error: "true"
+
+      - name: Append version to binary names
+        shell: bash
+        env:
+          NAME: nojq
+        run: |
+          set -euo pipefail
+          TAG="${GITHUB_REF_NAME:-dev}"
+          VER="${TAG#v}"
+          shopt -s nullglob
+          for f in dist/"${NAME}"-*; do
+            case "$f" in
+              *.zip) continue ;;
+            esac
+            if [[ "$f" == *.exe ]]; then
+              mv -n "$f" "${f%.exe}-v${VER}.exe"
+            else
+              mv -n "$f" "${f}-v${VER}"
+            fi
+          done
+          echo "--- Versioned binaries ---"
+          ls -lh dist/"${NAME}"-*
+
+      - name: Build report
+        if: always()
+        shell: bash
+        env:
+          BINARIES: ${{ steps.build.outputs.binaries }}
+          FAILED: ${{ steps.build.outputs.failed }}
+          NOLANG_VER: ${{ steps.build.outputs.nolang-version }}
+          AST_ZIP: ${{ steps.build.outputs.ast-zip }}
+        run: |
+          echo "============================================"
+          echo "  nojq Build Report"
+          echo "============================================"
+          echo "Nolang version: ${NOLANG_VER:-unknown}"
+          echo "AST package:    ${AST_ZIP:-not produced}"
+          echo ""
+          echo "--- Built successfully ---"
+          if [ -n "$BINARIES" ]; then
+            printf '  %s\n' $BINARIES
+          else
+            echo "  (none)"
+          fi
+          echo ""
+          echo "--- Failed targets ---"
+          if [ -n "$FAILED" ]; then
+            printf '  %s\n' $FAILED
+          else
+            echo "  (none)"
+          fi
+
+      - name: Smoke test nojq (linux/amd64)
+        run: |
+          set -e
+          TAG="${GITHUB_REF_NAME:-dev}"
+          VER="${TAG#v}"
+          BIN="dist/nojq-linux-amd64-v$VER"
+          if [ ! -f "$BIN" ]; then
+            echo "::error::nojq linux/amd64 binary not found — critical build failure"
+            exit 1
+          fi
+          chmod +x "$BIN"
+
+          PASS=0; FAIL=0
+
+          check() {
+            local desc="$1" actual="$2" expected="$3"
+            if [ "$actual" = "$expected" ]; then
+              echo "  PASS: $desc"
+              PASS=$((PASS+1))
+            else
+              echo "  FAIL: $desc"
+              echo "    expected: '$expected'"
+              echo "    actual:   '$actual'"
+              FAIL=$((FAIL+1))
+            fi
+          }
+
+          echo "=== nojq version ==="
+          out=$("$BIN" --version)
+          if [[ "$out" == jq-* ]]; then
+            echo "  PASS: version reports jq compatibility"; PASS=$((PASS+1))
+          else
+            echo "  FAIL: version unexpected: $out"; FAIL=$((FAIL+1))
+          fi
+
+          echo "=== nojq null input ==="
+          out=$("$BIN" -n -c '{x: 1}')
+          check "null input" "$out" '{"x":1}'
+
+          echo "=== nojq stdin filter ==="
+          out=$(printf '{"a":1,"b":[2,3]}' | "$BIN" -c '.b | map(. * 2)')
+          check "stdin filter" "$out" '[4,6]'
+
+          echo "=== nojq raw output ==="
+          out=$(printf '{"foo":"bar"}' | "$BIN" -r '.foo')
+          check "raw output" "$out" 'bar'
+
+          echo ""
+          echo "============================================"
+          echo "  nojq Smoke test: $PASS passed, $FAIL failed"
+          echo "============================================"
+          [ "$FAIL" -eq 0 ] || exit 1
+
+      - name: Upload nojq artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: nojq-binaries
+          path: dist/nojq-*
+          if-no-files-found: warn
+
   # ── 构建 nouv ───────────────────────────────────────────────────
   build-nouv:
     needs: detect-changes
@@ -1315,36 +1458,6 @@ jobs:
           path: dist/nosync-*
           if-no-files-found: error
 
-  # ── nojq 只发布预编 AST 包（不构建二进制）────────────────────
-  build-nojq-ast:
-    needs: detect-changes
-    if: needs.detect-changes.outputs.needs-nojq == 'true'
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          fetch-depth: 1
-
-      - uses: lizongying/nolang/.github/actions/setup-nolang@main
-        with:
-          version: "v0.4.40"
-          flavor: embedded
-
-      - name: Pack nojq AST package
-        run: |
-          set -euo pipefail
-          mkdir -p dist
-          no version
-          no pack -o dist/nojq-ast.zip nojq
-          ls -lh dist/nojq-ast.zip
-
-      - name: Upload nojq AST artifact
-        uses: actions/upload-artifact@v7
-        with:
-          name: nojq-ast
-          path: dist/nojq-ast.zip
-          if-no-files-found: error
-
   # ── nosync 三桌面平台原生门禁（链接测试不可跳过）──────────────
   native-nosync:
     needs: detect-changes
@@ -1501,7 +1614,7 @@ jobs:
   # ── 发布 Release ─────────────────────────────────────────────────
   release:
     if: ${{ !failure() && !cancelled() && startsWith(github.ref, 'refs/tags/') }}
-    needs: [detect-changes, build-notools, build-nogit, build-noimg, build-nojq-ast, build-nouv, build-nonpm, build-noagent, build-nosync, native-nosync, container-nosync]
+    needs: [detect-changes, build-notools, build-nogit, build-noimg, build-nojq, build-nouv, build-nonpm, build-noagent, build-nosync, native-nosync, container-nosync]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -1529,11 +1642,11 @@ jobs:
           name: noimg-binaries
           path: artifacts
 
-      - name: Download nojq AST artifact
+      - name: Download nojq artifacts
         if: needs.detect-changes.outputs.needs-nojq == 'true'
         uses: actions/download-artifact@v4
         with:
-          name: nojq-ast
+          name: nojq-binaries
           path: artifacts
 
       - name: Download nouv artifacts
@@ -1611,7 +1724,7 @@ jobs:
           [ "$NEEDS_NOTOOLS" != "true" ] && [ -n "$LAST_TAG" ] && UNCHANGED="${UNCHANGED}### notools\n\n本次未变更，二进制请从 [${LAST_TAG}](https://github.com/${REPO}/releases/download/${LAST_TAG}/notools-linux-amd64-${LAST_TAG}) 下载。\n\n"
           [ "$NEEDS_NOGIT" != "true" ] && [ -n "$LAST_TAG" ] && UNCHANGED="${UNCHANGED}### nogit\n\n本次未变更，二进制请从 [${LAST_TAG}](https://github.com/${REPO}/releases/download/${LAST_TAG}/nogit-linux-amd64-${LAST_TAG}) 下载。\n\n"
           [ "$NEEDS_NOIMG" != "true" ] && [ -n "$LAST_TAG" ] && UNCHANGED="${UNCHANGED}### noimg\n\n本次未变更，二进制请从 [${LAST_TAG}](https://github.com/${REPO}/releases/download/${LAST_TAG}/noimg-linux-amd64-${LAST_TAG}) 下载。\n\n"
-          [ "$NEEDS_NOJQ" != "true" ] && [ -n "$LAST_TAG" ] && UNCHANGED="${UNCHANGED}### nojq\n\n本次未变更，AST 包请从 [${LAST_TAG}](https://github.com/${REPO}/releases/download/${LAST_TAG}/nojq-ast.zip) 下载。\n\n"
+          [ "$NEEDS_NOJQ" != "true" ] && [ -n "$LAST_TAG" ] && UNCHANGED="${UNCHANGED}### nojq\n\n本次未变更，二进制请从 [${LAST_TAG}](https://github.com/${REPO}/releases/download/${LAST_TAG}/nojq-linux-amd64-${LAST_TAG}) 下载，AST 包请从 [${LAST_TAG}](https://github.com/${REPO}/releases/download/${LAST_TAG}/nojq-ast.zip) 下载。\n\n"
           [ "$NEEDS_NOUV" != "true" ] && [ -n "$LAST_TAG" ] && UNCHANGED="${UNCHANGED}### nouv\n\n本次未变更，二进制请从 [${LAST_TAG}](https://github.com/${REPO}/releases/download/${LAST_TAG}/nouv-linux-amd64-${LAST_TAG}) 下载。\n\n"
           [ "$NEEDS_NONPM" != "true" ] && [ -n "$LAST_TAG" ] && UNCHANGED="${UNCHANGED}### nonpm\n\n本次未变更，二进制请从 [${LAST_TAG}](https://github.com/${REPO}/releases/download/${LAST_TAG}/nonpm-linux-amd64-${LAST_TAG}) 下载。\n\n"
           [ "$NEEDS_NOAGENT" != "true" ] && [ -n "$LAST_TAG" ] && UNCHANGED="${UNCHANGED}### noagent\n\n本次未变更，二进制请从 [${LAST_TAG}](https://github.com/${REPO}/releases/download/${LAST_TAG}/noagent-linux-amd64-${LAST_TAG}) 下载。\n\n"
@@ -1653,7 +1766,7 @@ jobs:
           body: |
             ## notools ${{ github.ref_name }}
 
-            Unix 常用命令行工具集 + 纯 Nolang Git 实现 + 纯 Nolang 图像处理工具库 + 纯 Nolang Python 包管理器 + 纯 Nolang Node.js 包管理器 + 纯 Nolang 自主 LLM 智能体 CLI + 纯 Nolang 本地增量同步工具，使用 [Nolang](https://github.com/lizongying/nolang) 语言实现。
+            Unix 常用命令行工具集 + 纯 Nolang Git 实现 + 纯 Nolang 图像处理工具库 + 纯 Nolang JSON 处理工具 + 纯 Nolang Python 包管理器 + 纯 Nolang Node.js 包管理器 + 纯 Nolang 自主 LLM 智能体 CLI + 纯 Nolang 本地增量同步工具，使用 [Nolang](https://github.com/lizongying/nolang) 语言实现。
 
             ### 下载与安装
 
@@ -1672,6 +1785,11 @@ jobs:
             curl -fsSL -o noimg https://github.com/lizongying/notools/releases/download/${{ github.ref_name }}/noimg-linux-amd64-${{ github.ref_name }}
             chmod +x noimg
             sudo mv noimg /usr/local/bin/noimg
+
+            # nojq (纯 Nolang JSON 处理工具，jq 兼容)
+            curl -fsSL -o nojq https://github.com/lizongying/notools/releases/download/${{ github.ref_name }}/nojq-linux-amd64-${{ github.ref_name }}
+            chmod +x nojq
+            sudo mv nojq /usr/local/bin/nojq
 
             # nouv (纯 Nolang Python 包管理器，uv 兼容)
             curl -fsSL -o nouv https://github.com/lizongying/notools/releases/download/${{ github.ref_name }}/nouv-linux-amd64-${{ github.ref_name }}
@@ -1696,7 +1814,7 @@ jobs:
 
             ### 作为 Nolang 依赖使用
 
-            所有 8 个子项目都发布与平台无关的预编 AST 包（`<name>-ast.zip`，需 Nolang v0.4.40+），可用 `no add` 引入后在源码中按模块导入；`nojq` 仅发布 AST 包，不发布二进制：
+            所有 8 个子项目都发布与平台无关的预编 AST 包（`<name>-ast.zip`，需 Nolang v0.4.40+），可用 `no add` 引入后在源码中按模块导入：
 
             ```bash
             no add notools:${{ github.ref_name }}@github.com/lizongying/notools

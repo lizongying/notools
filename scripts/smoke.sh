@@ -29,7 +29,7 @@ for arg in "$@"; do
     *) TARGETS+=("$arg") ;;
   esac
 done
-[ ${#TARGETS[@]} -eq 0 ] && TARGETS=(notools nogit noimg nouv nonpm noagent nosync)
+[ ${#TARGETS[@]} -eq 0 ] && TARGETS=(notools nogit noimg nojq nouv nonpm noagent nosync)
 
 TOTAL_PASS=0
 TOTAL_FAIL=0
@@ -318,6 +318,36 @@ if want noimg; then
     checkfile "invert output created" /tmp/inv_out.ppm
   fi
   suite_footer noimg
+fi
+
+# ── nojq ───────────────────────────────────────────────────────────
+if want nojq; then
+  PASS=0; FAIL=0
+  suite_header nojq
+  BIN="$ROOT/nojq/dist/nojq"
+  [ "$BUILD_FIRST" -eq 1 ] && do_build nojq
+  if [ ! -x "$BIN" ]; then
+    echo "  FAIL: binary missing: $BIN"; FAIL=$((FAIL+1))
+  else
+    VER="$(version_of nojq)"
+
+    echo "=== nojq version ==="
+    out=$("$BIN" --version)
+    check "version" "$out" "jq-$VER"
+
+    echo "=== nojq null input ==="
+    out=$("$BIN" -n -c '{x: 1}')
+    check "null input" "$out" '{"x":1}'
+
+    echo "=== nojq stdin filter ==="
+    out=$(printf '{"a":1,"b":[2,3]}' | "$BIN" -c '.b | map(. * 2)')
+    check "stdin filter" "$out" '[4,6]'
+
+    echo "=== nojq raw output ==="
+    out=$(printf '{"foo":"bar"}' | "$BIN" -r '.foo')
+    check "raw output" "$out" 'bar'
+  fi
+  suite_footer nojq
 fi
 
 # ── nouv ───────────────────────────────────────────────────────────
