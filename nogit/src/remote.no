@@ -36,7 +36,8 @@ slice-to-str = (s str, a i64, b i64) (out str) {
             }
         }
 
-        -> {}
+        -> {
+        }
     }
 }
 
@@ -79,7 +80,8 @@ strip-lf = (s str) (out str) {
                 }
             }
 
-            -> {}
+            -> {
+            }
         }
     }
 }
@@ -93,6 +95,12 @@ parse-advertisement = (body str) (out str) {
         r-add-i(pos, 4) > n -> break
         len-str = slice-to-str(body, pos, r-add-i(pos, 4))
         pkt-len = httpclient.hc-parse-hex(len-str)
+
+        ; 0000 是 pkt-line flush：服务声明之后就有一个，不能在这里终止解析。
+        pkt-len == 0 -> {
+            pos = r-add-i(pos, 4)
+            continue
+        }
         pkt-len < 4 -> break
         end = r-add-i(pos, pkt-len)
         end > n -> break
@@ -100,14 +108,38 @@ parse-advertisement = (body str) (out str) {
         pos = end
         payload.len-bytes() == 0 -> continue
         payload.starts-with('#') -> continue
+
+        ; 首条 ref 用 NUL 分隔 ref 与 capabilities， ls-remote 风格只保留 ref 部分。
+        ref-part = payload
+        nul = payload.find-byte-from('\0', 0)
+        nul >= 0 -> {
+            ref-part = slice-to-str(payload, 0, nul)
+
+            ; Smart HTTP 用 symref=HEAD:refs/heads/<branch> 能力通告默认分支，
+            ; 转成 git ls-remote --symref 的 "ref: ...\tHEAD" 行供下游解析。
+            caps = slice-to-str(payload, r-add-i(nul, 1), payload.len-bytes())
+            sym = 'symref=HEAD:'
+            idx = caps.index(sym)
+            idx >= 0 -> {
+                rest = slice-to-str(caps, r-add-i(idx, sym.len-bytes()), caps.len-bytes())
+                sp = rest.index(' ')
+                branch = rest
+                sp >= 0 -> branch = slice-to-str(rest, 0, sp)
+                branch.len-bytes() > 0 -> {
+                    full = branch
+                    branch.starts-with('refs/heads/') == false -> full = 'refs/heads/' - branch
+                    out = out - 'ref: ' - full - '\tHEAD\n'
+                }
+            }
+        }
         {
-            payload.starts-with('ref: ') -> out = out - payload - '\n'
+            ref-part.starts-with('ref: ') -> out = out - ref-part - '\n'
 
             -> {
-                sp = payload.index(' ')
+                sp = ref-part.index(' ')
                 sp < 0 -> continue
-                sha = slice-to-str(payload, 0, sp)
-                name = slice-to-str(payload, r-add-i(sp, 1), payload.len-bytes())
+                sha = slice-to-str(ref-part, 0, sp)
+                name = slice-to-str(ref-part, r-add-i(sp, 1), ref-part.len-bytes())
                 {
                     is-hex-prefix(sha, sha.len-bytes()) && name.len-bytes() > 0 -> {
                         out = out - sha - '\t' - name - '\n'
@@ -140,7 +172,8 @@ ls-remote = (url str) (out str, err str, ok bool) {
                 }
             }
 
-            -> {}
+            -> {
+            }
         }
     }
     info-url = base - '/info/refs?service=git-upload-pack'
