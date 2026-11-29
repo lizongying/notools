@@ -193,12 +193,34 @@ hc-read-enough = (raw str, header-end i64) (enough bool) {
 hc-read-tls-response = (c tls.conn) (raw str, ok bool) {
     raw = ''
     ok = true
-    buf str = with-len(HTTP-CLIENT-BUF-SIZE)
+    rec []byte = with-len(HTTP-CLIENT-BUF-SIZE)
     separator = '\r\n\r\n'
     !! {
-        n = c.recv(buf, HTTP-CLIENT-BUF-SIZE)
-        n <= 0 -> break
-        raw = raw - buf.slice(0, n)
+        ct = 0
+        rlen = 0
+        ct, rlen = tls.read-record(c.fd, rec)
+        ct < 0 -> break
+        ct == tls.TLS-CT-ALERT -> break
+        ct != tls.TLS-CT-APP-DATA -> continue
+        plain []byte = with-len(0)
+        {
+            c.version == tls.TLS-VERSION-1-3 -> {
+                dct, plain = c.decrypt-record-13(rec, c.ap-server-key, c.ap-server-iv, c.ap-read-seq)
+                c.ap-read-seq = hc-add-i(c.ap-read-seq, 1)
+                dct != tls.TLS-CT-APP-DATA -> continue
+            }
+
+            -> {
+                dct, plain = c.decrypt-record(rec, tls.TLS-CT-APP-DATA)
+                dct < 0 -> break
+            }
+        }
+        t = plain.to-str()
+        t: {
+            ok -> raw = raw - it
+
+            -> _
+        }
         sep = raw.index(separator)
         hc-read-enough(raw, sep) -> break
         raw.len-bytes() > HTTP-CLIENT-MAX-RESPONSE -> {
