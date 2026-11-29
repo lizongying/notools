@@ -68,6 +68,7 @@ hc-parse-hex = (s str) (out i64) {
     i <- [0..n): {
         v = hc-hex-value(s[i])
         v < 0 -> return
+
         #{overflow=wrap}
         x = out * 16 + v
         x: {
@@ -148,7 +149,8 @@ hc-proxy-for = (scheme str, host str) (out str) {
 
 hc-host-header = (u url.url-info) (out str) {
     out = u.host
-    default-port = u.scheme == 'https' -> 443 -> 80
+    default-port = 80
+    u.scheme == 'https' -> default-port = 443
     u.port == default-port -> return
     out = out - ':' - u.port.to-str()
 }
@@ -191,26 +193,12 @@ hc-read-enough = (raw str, header-end i64) (enough bool) {
 hc-read-tls-response = (c tls.conn) (raw str, ok bool) {
     raw = ''
     ok = true
-    rec []byte = with-len(HTTP-CLIENT-BUF-SIZE)
+    buf str = with-len(HTTP-CLIENT-BUF-SIZE)
     separator = '\r\n\r\n'
     !! {
-        ct = 0
-        rlen = 0
-        ct, rlen = tls.read-record(c.fd, rec)
-        ct < 0 -> break
-        ct == 21 -> break
-        {
-            ct == 23 -> {
-                dct, plain = c.decrypt-record-13(rec, c.ap-server-key, c.ap-server-iv, c.ap-read-seq)
-                c.ap-read-seq = hc-add-i(c.ap-read-seq, 1)
-                dct != 23 -> break
-                plain.to-str(): {
-                    ok -> raw = raw - it
-
-                    -> _
-                }
-            }
-        }
+        n = c.recv(buf, HTTP-CLIENT-BUF-SIZE)
+        n <= 0 -> break
+        raw = raw - buf.slice(0, n)
         sep = raw.index(separator)
         hc-read-enough(raw, sep) -> break
         raw.len-bytes() > HTTP-CLIENT-MAX-RESPONSE -> {
@@ -399,7 +387,8 @@ hc-resolve-location = (base-url str, location str) (out str) {
     u = url.url-parse(base-url)
     u.ok == false -> return
     authority = u.host
-    default-port = u.scheme == 'https' -> 443 -> 80
+    default-port = 80
+    u.scheme == 'https' -> default-port = 443
     u.port != default-port -> authority = authority - ':' - u.port.to-str()
     {
         location.starts-with('/') -> out = u.scheme - '://' - authority - location
