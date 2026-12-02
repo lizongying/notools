@@ -7,6 +7,12 @@ sidebar_position: 2
 本頁面收錄 Nolang 各版本的發布紀錄，與倉庫根目錄的 `HISTORY.md` 保持一致。
 
 
+## v0.1.54
+
+- build(ci): bump the pinned Nolang compiler to v0.4.49 in CI and all eight package manifests
+- build(ci): refresh the Windows compiler asset URL and SHA256 checksum for v0.4.49
+- docs(downstream): update the compiler pin and AST package version notes for v0.4.49
+
 ## v0.1.53
 
 - build(ci): bump the pinned Nolang compiler to v0.4.43 in CI and all eight package manifests

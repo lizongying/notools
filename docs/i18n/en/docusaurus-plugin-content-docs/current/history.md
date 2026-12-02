@@ -7,6 +7,12 @@ sidebar_position: 2
 This page collects Nolang release records for each version, kept consistent with the root `HISTORY.md`.
 
 
+## v0.1.54
+
+- build(ci): bump the pinned Nolang compiler to v0.4.49 in CI and all eight package manifests
+- build(ci): refresh the Windows compiler asset URL and SHA256 checksum for v0.4.49
+- docs(downstream): update the compiler pin and AST package version notes for v0.4.49
+
 ## v0.1.53
 
 - build(ci): bump the pinned Nolang compiler to v0.4.43 in CI and all eight package manifests

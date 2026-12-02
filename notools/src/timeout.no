@@ -1,7 +1,8 @@
 ; timeout.no — timeout utility
 ; Run a command with a time limit
-; Usage: timeout [-s SIGNAL] DURATION COMMAND [ARGS...]
+; Usage: timeout [-s SIGNAL] [--] DURATION COMMAND [ARGS...]
 ;   -s SIGNAL: signal to send on timeout (default TERM=15)
+;   --: GNU-style end-of-options marker; everything after it is positional
 ;   DURATION: integer seconds (supports suffix s/m/h, default seconds)
 ;   After DURATION, sends SIGNAL; if process still alive after 10s grace,
 ;   sends SIGKILL (9).
@@ -194,6 +195,7 @@ timeout-run = () {
     duration-str = ''
     cmd-start = 2
     have-duration = false
+    options-ended = false
 
     i <- [2..argc): {
         handled = false
@@ -226,29 +228,51 @@ timeout-run = () {
 
                     -> ''
                 }
+
+                ; GNU-style explicit end-of-options marker.
                 {
-                    a == '-s' -> {
-                        next-is-signal = true
+                    ! options-ended && a == '--' -> {
+                        options-ended = true
+
+                        #{overflow=wrap}
+                        cmd-start = i + 1
                         handled = true
                     }
+                }
 
-                    a.starts-with('-s') && a.len() > 2 -> {
-                        cand = a.slice(2, a.len())
-                        parsed = parse-sig(cand)
-                        parsed < 0 -> {
-                            print('timeout: invalid signal: ' - cand)
-                            exit(1)
-                        }
-                        sig = parsed
-                        handled = true
-                    }
+                {
+                    ! handled && ! options-ended -> {
+                        {
+                            a == '-s' -> {
+                                next-is-signal = true
+                                handled = true
+                            }
 
-                    a.starts-with('-') && a.len() > 1 -> {
-                        cand = a.slice(1, a.len())
-                        parsed = parse-sig(cand)
-                        parsed >= 0 -> {
-                            sig = parsed
-                            handled = true
+                            a.starts-with('-s') && a.len() > 2 -> {
+                                cand = a.slice(2, a.len())
+                                parsed = parse-sig(cand)
+                                parsed < 0 -> {
+                                    print('timeout: invalid signal: ' - cand)
+                                    exit(1)
+                                }
+                                sig = parsed
+
+                                #{overflow=wrap}
+                                cmd-start = i + 1
+                                handled = true
+                            }
+
+                            a.starts-with('-') && a.len() > 1 -> {
+                                cand = a.slice(1, a.len())
+                                parsed = parse-sig(cand)
+                                parsed >= 0 -> {
+                                    sig = parsed
+
+                                    #{overflow=wrap}
+                                    cmd-start = i + 1
+                                    handled = true
+                                }
+                            }
                         }
                     }
                 }
@@ -262,6 +286,13 @@ timeout-run = () {
                             #{overflow=wrap}
                             cmd-start = i + 1
                             handled = true
+                        }
+
+                        -> {
+
+                            ; First COMMAND operand: everything from here on is the
+                            ; command and its arguments, never timeout options.
+                            options-ended = true
                         }
                     }
                 }
