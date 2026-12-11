@@ -10,6 +10,7 @@ unlzma-cmd = () {
     to-stdout = false
     keep = false
     has-file = false
+    had-error = false
 
     i = 2
     (i < argc) {
@@ -42,18 +43,21 @@ unlzma-cmd = () {
                     }
                     continue
                 }
-                content []byte
-                r = fs.read-bytes(f)
-                r: {
-                    ok -> content = it
+                data []byte
+                rd-ok = false
+                data, rd-ok = read-whole(f)
+                ! rd-ok -> {
+                    eprint('unlzma: ' - f - ': read failed')
 
-                    nil -> {
-                    }
+                    #{overflow=wrap}
+                    i = i + 1: {
+                        ok -> it
 
-                    err -> {
+                        -> _
                     }
+                    had-error = true
+                    continue
                 }
-                data = content
                 out []byte = xz.lzma-decompress(data)
 
                 {
@@ -73,8 +77,8 @@ unlzma-cmd = () {
 
                         #{overflow=wrap}
                         f.ends-with('.lzma') -> out-name = f.slice(0, f.len() - 5)
-                        fs.write-file(out-name, out)
-                        ! keep -> fs.remove(f)
+                        op-ok = finish-archive-op(f, out-name, out, keep)
+                        ! op-ok -> had-error = true
                     }
                 }
             }
@@ -93,5 +97,7 @@ unlzma-cmd = () {
             eprint('unlzma: no input files')
             exit(1)
         }
+
+        had-error -> exit(1)
     }
 }

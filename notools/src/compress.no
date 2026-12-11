@@ -10,6 +10,7 @@ compress-cmd = () {
     to-stdout = false
     max-bits = 16
     has-file = false
+    had-error = false
 
     i = 2
     (i < argc) {
@@ -22,7 +23,10 @@ compress-cmd = () {
         {
             a == '-c' -> to-stdout = true
 
-            a == '-f' -> continue
+            ; NOTE: 不可在此處 continue——會跳過迴圈底部的 i 遞增，
+            ; 造成 `compress -f x` 無限循環。
+            a == '-f' -> {
+            }
 
             a.starts-with('-b') -> {
                 bs = a.slice(2, a.len())
@@ -42,6 +46,7 @@ compress-cmd = () {
 
                 ! fs.is-file(f) -> {
                     eprint('compress: ' - f - ': No such file')
+                    had-error = true
 
                     #{overflow=wrap}
                     i = i + 1: {
@@ -51,18 +56,21 @@ compress-cmd = () {
                     }
                     continue
                 }
-                content []byte
-                r = fs.read-bytes(f)
-                r: {
-                    ok -> content = it
+                data []byte
+                rd-ok = false
+                data, rd-ok = read-whole(f)
+                ! rd-ok -> {
+                    eprint('compress: ' - f - ': read failed')
 
-                    nil -> {
-                    }
+                    #{overflow=wrap}
+                    i = i + 1: {
+                        ok -> it
 
-                    err -> {
+                        -> _
                     }
+                    had-error = true
+                    continue
                 }
-                data = content
                 out = lzw-compress(data, max-bits)
 
                 {
@@ -79,8 +87,8 @@ compress-cmd = () {
 
                     -> {
                         out-name = f - '.Z'
-                        fs.write-file(out-name, out)
-                        fs.remove(f)
+                        op-ok = finish-archive-op(f, out-name, out, false)
+                        ! op-ok -> had-error = true
                     }
                 }
             }
@@ -93,6 +101,8 @@ compress-cmd = () {
             -> _
         }
     }
+
+    had-error -> exit(1)
 
     {
         ! has-file -> {

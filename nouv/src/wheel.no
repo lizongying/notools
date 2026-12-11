@@ -371,6 +371,135 @@ get-entry-points = (wheel-path str) (eps ?str) {
 }
 
 ; ═══════════════════════════════════════════════
+; Entry-point field validation
+; entry_points.txt comes from an untrusted wheel: the script name becomes a
+; path under bin-dir, and module/function are interpolated into generated
+; Python source. All three must match strict syntax (AGENTS.md §5.3).
+; ═══════════════════════════════════════════════
+
+; valid-script-name — console script file name: [A-Za-z0-9_][A-Za-z0-9._-]*
+; Rejects empty names and anything starting with '.' so the name can never
+; escape bin-dir or clobber dotfiles.
+valid-script-name = (s str) (ok bool) {
+    ok = false
+    n = s.len()
+    n > 0 -> {
+        c0 = s.byte(0)
+        {
+            c0 >= 97 && c0 <= 122 || c0 >= 65 && c0 <= 90 || c0 >= 48 && c0 <= 57 || c0 == 95 -> {
+                ok = true
+            }
+        }
+        i = 1
+        (i < n) {
+            i < n -> {
+                {
+                    ! ok -> {
+
+                    }
+
+                    -> {
+                        c = s.byte(i)
+                        {
+                            c >= 97 && c <= 122 || c >= 65 && c <= 90 || c >= 48 && c <= 57 || c == 95 || c == 45 || c == 46 -> {
+
+                            }
+
+                            -> {
+                                ok = false
+                            }
+                        }
+                    }
+                }
+
+                #{overflow=wrap}
+                i = i + 1: {
+                    ok -> it
+
+                    -> _
+                }
+            }
+        }
+    }
+}
+
+; valid-py-ident — single Python identifier: [A-Za-z_][A-Za-z0-9_]*
+valid-py-ident = (s str) (ok bool) {
+    ok = false
+    n = s.len()
+    n > 0 -> {
+        c0 = s.byte(0)
+        {
+            c0 >= 97 && c0 <= 122 || c0 >= 65 && c0 <= 90 || c0 == 95 -> {
+                ok = true
+            }
+        }
+        i = 1
+        (i < n) {
+            i < n -> {
+                {
+                    ! ok -> {
+
+                    }
+
+                    -> {
+                        c = s.byte(i)
+                        {
+                            c >= 97 && c <= 122 || c >= 65 && c <= 90 || c >= 48 && c <= 57 || c == 95 -> {
+
+                            }
+
+                            -> {
+                                ok = false
+                            }
+                        }
+                    }
+                }
+
+                #{overflow=wrap}
+                i = i + 1: {
+                    ok -> it
+
+                    -> _
+                }
+            }
+        }
+    }
+}
+
+; valid-py-modname — dotted Python module name (e.g. "pkg.mod")
+valid-py-modname = (s str) (ok bool) {
+    ok = false
+    parts = utils.split-str(s, '.')
+    k = parts.len()
+    k > 0 -> {
+        ok = true
+        i = 0
+        (i < k) {
+            i < k -> {
+                part = parts[i]: {
+                    ok -> it
+
+                    -> ''
+                }
+                {
+                    ! valid-py-ident(part) -> {
+                        ok = false
+                    }
+                }
+
+                #{overflow=wrap}
+                i = i + 1: {
+                    ok -> it
+
+                    -> _
+                }
+            }
+        }
+    }
+}
+
+; ═══════════════════════════════════════════════
 ; create-entry-point-scripts — create executable scripts from entry points
 ; ═══════════════════════════════════════════════
 
@@ -431,28 +560,49 @@ create-entry-point-scripts = (venv-path str, ep-content str) (ok bool) {
 
                                         ; console_scripts and gui_scripts are both valid entry-point groups
                                         ep-type == 'console_scripts' || ep-type == 'gui_scripts' -> {
-                                            script-path = bin-dir - '/' - ep-name
-                                            wfd = fs.open-write(script-path)
+                                            colon = utils.index-str(ep-target, ':')
                                             {
-                                                wfd > 0 -> {
-                                                    script = ''
-                                                    script = script - '#!{venv-path}/bin/python3\n'
-                                                    script = script - '# -*- coding: utf-8 -*-\n'
-                                                    script = script - 'import sys\n'
-                                                    script = script - 'from {ep-target}\n'
-                                                    script = script - 'if __name__ == "__main__":\n'
-                                                    script = script - '    sys.exit(main())\n'
-                                                    swritten = fs.write(wfd, script, script.len-bytes())
-                                                    fs.close(wfd)
-                                                    swritten == script.len-bytes() -> {
-                                                        utils.chmod(script-path, '755')
-                                                    }
-                                                    swritten != script.len-bytes() -> {
-                                                        print('error: failed to write entry point ' - script-path)
-                                                    }
+                                                colon < 0 -> {
+                                                    print('error: invalid entry point target ' - ep-target)
                                                 }
 
-                                                -> print('error: failed to create entry point ' - script-path)
+                                                -> {
+                                                    ep-name = utils.trim-str(ep-name)
+                                                    ep-module = utils.trim-str(utils.slice-str(ep-target, 0, colon))
+                                                    #{overflow=wrap}
+                                                    colon-end = colon + 1
+                                                    ep-func = utils.trim-str(utils.slice-str(ep-target, colon-end, ep-target.len-bytes()))
+                                                    ep-valid = valid-script-name(ep-name) && valid-py-modname(ep-module) && valid-py-ident(ep-func)
+                                                    ep-valid -> {
+                                                        script-path = bin-dir - '/' - ep-name
+                                                        wfd = fs.open-write(script-path)
+                                                        {
+                                                            wfd > 0 -> {
+                                                                script = ''
+                                                                script = script - format('#!{venv-path}/bin/python3\n')
+                                                                script = script - '# -*- coding: utf-8 -*-\n'
+                                                                script = script - 'import sys\n'
+                                                                script = script - format('from {ep-module} import {ep-func}\n')
+                                                                script = script - 'if __name__ == "__main__":\n'
+                                                                script = script - format('    sys.exit({ep-func}())\n')
+                                                                swritten = fs.write(wfd, script, script.len-bytes())
+                                                                fs.close(wfd)
+                                                                swritten == script.len-bytes() -> {
+                                                                    utils.chmod(script-path, '755')
+                                                                }
+                                                                swritten != script.len-bytes() -> {
+                                                                    print('error: failed to write entry point ' - script-path)
+                                                                }
+                                                            }
+
+                                                            -> print('error: failed to create entry point ' - script-path)
+                                                        }
+                                                    }
+
+                                                    ! ep-valid -> {
+                                                        print('error: invalid entry point name/module/function: ' - ep-target)
+                                                    }
+                                                }
                                             }
                                         }
                                     }

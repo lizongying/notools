@@ -162,6 +162,21 @@ resolve-abs = (p str) (out str) {
 }
 
 ; ═══════════════════════════════════════════════
+; resolve-raw — build the absolute path WITHOUT lexical normalization.
+; `..` segments are kept so realpath/readlink see the kernel's real
+; traversal order: e.g. `link/../secret` hits the symlink at `link` instead
+; of being folded into a harmless-looking `secret` by normalize.
+; ═══════════════════════════════════════════════
+
+resolve-raw = (p str) (out str) {
+    out = p
+    p.starts-with('/') == false -> {
+        cwd = os.get-wd()
+        out = cwd - '/' - p
+    }
+}
+
+; ═══════════════════════════════════════════════
 ; path-has-symlink — does any component of absolute path `abs` traverse a
 ; symbolic link? fs.readlink returns some(target) only for a symlink, so this
 ; is the fail-closed guard for targets that realpath cannot resolve because
@@ -217,8 +232,10 @@ within-cwd = (p str) (yes bool) {
     yes = false
     cwd = normalize(os.get-wd())
     abs = resolve-abs(p)
+    raw = resolve-raw(p)
 
-    ; 1) lexical containment (rejects `..` / absolute escapes)
+    ; 1) lexical containment (rejects `..` / absolute escapes) — kept as an
+    ;    additional guard only; it must NOT drive the symlink checks below.
     lexical = false
     abs == cwd -> lexical = true
     prefix = cwd
@@ -226,10 +243,11 @@ within-cwd = (p str) (yes bool) {
     abs.starts-with(prefix) -> lexical = true
     lexical == false -> return
 
-    ; 2) realpath re-check. realpath resolves symlinks but requires the target
-    ;    to exist; for a not-yet-created file fall back to the link scan.
+    ; 2) realpath + symlink re-check on the RAW path. Normalizing first would
+    ;    fold `link/../secret` into `secret` and let the kernel escape via the
+    ;    symlink; realpath on the raw path resolves the true target.
     cwd-real = fs.realpath(cwd)
-    target-real = fs.realpath(abs)
+    target-real = fs.realpath(raw)
     cwd-real.len() > 0 -> {
         target-real.len() > 0 -> {
             real-prefix = cwd-real
@@ -238,11 +256,11 @@ within-cwd = (p str) (yes bool) {
             target-real.starts-with(real-prefix) -> yes = true
             return
         }
-        path-has-symlink(abs) == false -> yes = true
+        path-has-symlink(raw) == false -> yes = true
         return
     }
     ; realpath unavailable for cwd: fail closed on symlink components
-    path-has-symlink(abs) == false -> yes = true
+    path-has-symlink(raw) == false -> yes = true
 }
 
 ; ═══════════════════════════════════════════════

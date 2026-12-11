@@ -109,7 +109,7 @@ complete = (cfg config.config, msgs []messages.message, tools-json str) (resp me
         return
     }
     {
-        status < 200 -> status >= 300 -> {
+        status < 200 || status >= 300 -> {
             resp = messages.make('assistant', '')
             errmsg = extract-api-error(resp-body)
             status-text = 'http ' - status.to-str()
@@ -415,18 +415,27 @@ process-sse-line = (line str) {
 
                                         -> 0
                                     }
-                                    p <- [0..need): {
-                                        IDS.push('')
-                                        NAMES.push('')
-                                        ARGSS.push('')
-                                    }
-                                    #{overflow=wrap}
-                                    sn = idx + 1: {
-                                        ok -> it
+                                    ; A-9b: only grow. A non-positive `need`
+                                    ; would make [0..need) iterate downwards
+                                    ; (the language auto-descends when start >
+                                    ; end), pushing |need| junk slots, and the
+                                    ; following set-slots(idx+1) would SHRINK the
+                                    ; vec, dropping tool_calls already received.
+                                    need > 0 -> {
+                                        p <- [0..need): {
+                                            IDS.push('')
+                                            NAMES.push('')
+                                            ARGSS.push('')
+                                        }
 
-                                        -> 0
+                                        #{overflow=wrap}
+                                        sn = idx + 1: {
+                                            ok -> it
+
+                                            -> 0
+                                        }
+                                        set-slots(sn)
                                     }
-                                    set-slots(sn)
                                     id = stream.tc-id(it)
                                     id != '' -> slot-put-id(idx, id)
                                     nm = stream.tc-name(it)
@@ -628,7 +637,7 @@ complete-stream = (cfg config.config, msgs []messages.message, tools-json str) (
     }
 
     {
-        status < 200 -> status >= 300 -> {
+        status < 200 || status >= 300 -> {
             resp = messages.make('assistant', '')
             errmsg = extract-api-error(RAW-CHUNKS.join(''))
             status-text = 'http ' - status.to-str()

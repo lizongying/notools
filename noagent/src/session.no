@@ -66,7 +66,27 @@ save = (id str, msgs []messages.message) (ok bool) {
     body = body - '"id":' - jsonx.quoted(id)
     body = body - ',"messages":' - messages.serialize(msgs)
     body = body - '}'
-    ok = utils.write-file-str(path, body)
+
+    ; 原子落盤：先寫 <path>.tmp.<pid>，成功後才 rename 覆蓋目標。
+    ; 直接 truncate-write 若在 write/close 中途失敗，會把 session 截斷成
+    ; 半截 JSON，之後的 load 整個報廢；rename 保证目標只會是完整舊版或完整版。
+    tmp = path - '.tmp.' - os.get-pid().to-str()
+    w = utils.write-file-str(tmp, body)
+    {
+        ! w -> {
+            eprint('session save failed: ' - path)
+            return
+        }
+    }
+    rn = fs.rename(tmp, path)
+    {
+        ! rn -> {
+            eprint('session save rename failed: ' - path)
+            fs.remove(tmp)
+            return
+        }
+    }
+    ok = true
 }
 
 ; ═══════════════════════════════════════════════

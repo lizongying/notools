@@ -183,6 +183,24 @@ read-index = (git-dir str) (names str, hexoids str, modes str, count i64, ok boo
         content[3] != 67 -> return; C
     }
 
+    ; trailer integrity: last 20 bytes must be SHA-1 of all preceding bytes.
+    ; 写入端始终追加该 trailer；缺失/不符即视为损坏索引，直接拒绝（G-12）。
+    total-len = content.len-bytes()
+    total-len < 32 -> return
+    #{overflow=wrap}
+    body-end = total-len - 20: {
+        ok -> it
+
+        -> 0
+    }
+    body = util.str-range(content, 0, body-end)
+    tr = util.str-range(content, body-end, total-len)
+    want-trailer = oid.sha1-hex(body)
+    want-bytes = hex-to-bytes-local(want-trailer)
+    {
+        ! bytes-eq-local(want-bytes, tr) -> return
+    }
+
     ; version
     ver = read-u32-be-local(content, 4)
 
@@ -1182,5 +1200,73 @@ set-byte-at = (s str, i i64, b byte) (out str) {
         ok -> it
 
         nil || err -> ''
+    }
+}
+
+; hex-to-bytes-local: 40 个 hex 字符 -> 20 个原始字节（与写入端同款实现，
+; 已验证正确；不用自写 hex 输出以避免 i64/byte 运算的类型坑）。
+hex-to-bytes-local = (hx str) (out str) {
+    out = ''
+    k <- [0..20): {
+
+        #{overflow=wrap}
+        p0 i64 = k * 2: {
+            ok -> it
+
+            -> 0
+        }
+
+        #{overflow=wrap}
+        p1 i64 = k * 2 + 1: {
+            ok -> it
+
+            -> 0
+        }
+        c0 byte = hx.byte(p0): {
+            ok -> it
+
+            -> 0
+        }
+        c1 byte = hx.byte(p1): {
+            ok -> it
+
+            -> 0
+        }
+        hi = util.hexdigit(c0)
+        lo = util.hexdigit(c1)
+
+        #{overflow=wrap}
+        v i64 = hi * 16 + lo: {
+            ok -> it
+
+            -> 0
+        }
+        bs str = with-len(1)
+        bs = set-byte-at(bs, 0, v)
+        out = out - bs
+    }
+}
+
+; bytes-eq-local: 逐字节比较两个二进制 str。
+; 臂标签 ok 与返回变量同名会遮蔽，故返回变量叫 same。
+bytes-eq-local = (a str, b str) (same bool) {
+    same = false
+    a.len-bytes() == b.len-bytes() -> {
+        same = true
+        i <- [0..a.len-bytes()): {
+            x = 0
+            a.byte(i): {
+                ok -> x = it
+
+                -> _
+            }
+            y = 0
+            b.byte(i): {
+                ok -> y = it
+
+                -> _
+            }
+            x != y -> same = false
+        }
     }
 }

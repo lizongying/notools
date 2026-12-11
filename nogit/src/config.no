@@ -233,6 +233,30 @@ config-get = (git-dir str, section str, key str) (value ?str) {
 ; and rebuild the content with simple string operations.
 config-set = (git-dir str, section str, key str, value str) (ok bool) {
     ok = false
+
+    ; 不可信輸入直接拼回 .git/config：value/section/key 裡的換行（或 section
+    ; 的方括號）可注入任意配置行/段頭，偽造諸如 [core] repositoryformatversion
+    ; 之類的settings。git 自身也不接受含未轉義換行的 value，故這裡 fail closed。
+    {
+        util.find-byte-str(value, 10, 0) >= 0 || util.find-byte-str(value, 13, 0) >= 0 -> {
+            print('error: config value must not contain newline characters')
+            return
+        }
+    }
+    {
+        util.find-byte-str(section, 10, 0) >= 0 || util.find-byte-str(section, 13, 0) >= 0 ||
+        util.find-byte-str(section, 91, 0) >= 0 || util.find-byte-str(section, 93, 0) >= 0 -> {
+            print('error: invalid config section name')
+            return
+        }
+    }
+    {
+        util.find-byte-str(key, 10, 0) >= 0 || util.find-byte-str(key, 13, 0) >= 0 -> {
+            print('error: invalid config key name')
+            return
+        }
+    }
+
     p = git-dir - '/config'
 
     ; Read config file directly via fs (avoid util.read-file-str cross-module str loss bug)

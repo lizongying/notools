@@ -14,6 +14,7 @@ zstd-cmd = () {
     decompress = false
     keep = false
     has-file = false
+    had-error = false
 
     i = 2
     (i < argc) {
@@ -39,6 +40,7 @@ zstd-cmd = () {
 
                 ! fs.is-file(f) -> {
                     eprint('zstd: ' - f - ': No such file')
+                    had-error = true
 
                     #{overflow=wrap}
                     i = i + 1: {
@@ -48,22 +50,39 @@ zstd-cmd = () {
                     }
                     continue
                 }
-                content []byte
-                r = fs.read-bytes(f)
-                r: {
-                    ok -> content = it
+                data []byte
+                rd-ok = false
+                data, rd-ok = read-whole(f)
+                ! rd-ok -> {
+                    eprint('zstd: ' - f - ': read failed')
 
-                    nil -> {
-                    }
+                    #{overflow=wrap}
+                    i = i + 1: {
+                        ok -> it
 
-                    err -> {
+                        -> _
                     }
+                    had-error = true
+                    continue
                 }
-                data = content
 
                 {
                     decompress -> {
-                        out []byte = zstd.decompress(data)
+                        out []byte
+                        zs-ok = false
+                        out, zs-ok = archive-safe-zstd(data)
+                        ! zs-ok -> {
+                            eprint('zstd: ' - f - ': not in zstd format')
+
+                            #{overflow=wrap}
+                            i = i + 1: {
+                                ok -> it
+
+                                -> _
+                            }
+                            had-error = true
+                            continue
+                        }
                         {
                             to-stdout -> {
                                 tb0o = out.to-str()
@@ -81,8 +100,8 @@ zstd-cmd = () {
 
                                 #{overflow=wrap}
                                 f.ends-with('.zst') -> out-name = f.slice(0, f.len() - 4)
-                                fs.write-file(out-name, out)
-                                ! keep -> fs.remove(f)
+                                op-ok = finish-archive-op(f, out-name, out, keep)
+                                ! op-ok -> had-error = true
                             }
                         }
                     }
@@ -103,8 +122,8 @@ zstd-cmd = () {
 
                             -> {
                                 out-name = f - '.zst'
-                                fs.write-file(out-name, out)
-                                ! keep -> fs.remove(f)
+                                op-ok = finish-archive-op(f, out-name, out, keep)
+                                ! op-ok -> had-error = true
                             }
                         }
                     }
@@ -125,5 +144,7 @@ zstd-cmd = () {
             eprint('zstd: no input files')
             exit(1)
         }
+
+        had-error -> exit(1)
     }
 }

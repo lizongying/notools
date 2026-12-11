@@ -10,6 +10,7 @@ unzstd-cmd = () {
     to-stdout = false
     keep = false
     has-file = false
+    had-error = false
 
     i = 2
     (i < argc) {
@@ -33,6 +34,7 @@ unzstd-cmd = () {
 
                 ! fs.is-file(f) -> {
                     eprint('unzstd: ' - f - ': No such file')
+                    had-error = true
 
                     #{overflow=wrap}
                     i = i + 1: {
@@ -42,19 +44,36 @@ unzstd-cmd = () {
                     }
                     continue
                 }
-                content []byte
-                r = fs.read-bytes(f)
-                r: {
-                    ok -> content = it
+                data []byte
+                rd-ok = false
+                data, rd-ok = read-whole(f)
+                ! rd-ok -> {
+                    eprint('unzstd: ' - f - ': read failed')
 
-                    nil -> {
-                    }
+                    #{overflow=wrap}
+                    i = i + 1: {
+                        ok -> it
 
-                    err -> {
+                        -> _
                     }
+                    had-error = true
+                    continue
                 }
-                data = content
-                out []byte = zstd.decompress(data)
+                out []byte
+                zs-ok = false
+                out, zs-ok = archive-safe-zstd(data)
+                ! zs-ok -> {
+                    eprint('unzstd: ' - f - ': not in zstd format')
+
+                    #{overflow=wrap}
+                    i = i + 1: {
+                        ok -> it
+
+                        -> _
+                    }
+                    had-error = true
+                    continue
+                }
 
                 {
                     to-stdout -> {
@@ -73,8 +92,8 @@ unzstd-cmd = () {
 
                         #{overflow=wrap}
                         f.ends-with('.zst') -> out-name = f.slice(0, f.len() - 4)
-                        fs.write-file(out-name, out)
-                        ! keep -> fs.remove(f)
+                        op-ok = finish-archive-op(f, out-name, out, keep)
+                        ! op-ok -> had-error = true
                     }
                 }
             }
@@ -93,5 +112,7 @@ unzstd-cmd = () {
             eprint('unzstd: no input files')
             exit(1)
         }
+
+        had-error -> exit(1)
     }
 }

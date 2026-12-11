@@ -5,6 +5,23 @@
 ;   -L n: limit depth to n levels
 ;   path: directory to display (defaults to '.')
 
+; read-entry: 从目录句柄读取下一条非空条目。
+; 个别实现/损坏目录在读取结束后会持续回传空名，空名即终止信号；
+; 不检查会把 path/'/' 当子目录无限自我递归。
+; 独立成帧返回：本编译器对同帧嵌套的 ?str 交接不稳（见 nosync 同类注释）。
+read-entry = (dirp i64) (name str, ok bool) {
+    name = ''
+    ok = false
+    fs.read-dir(dirp): {
+        ok -> {
+            name = it
+            name != '' -> ok = true
+        }
+
+        -> _
+    }
+}
+
 ; count-entries: count visible entries in a directory
 ; path str: directory path
 ; show-hidden bool: whether to show entries starting with '.'
@@ -16,16 +33,7 @@ count-entries = (path str, show-hidden bool) (count i64) {
 
     ok = true
     (ok) {
-        name = ''
-        ok = false
-        fs.read-dir(dirp): {
-            ok -> {
-                name = it
-                ok = true
-            }
-
-            -> _
-        }
+        name, ok = read-entry(dirp)
         {
             ok -> {
                 skip = name == '.' || name == '..'
@@ -70,16 +78,7 @@ walk = (path str, prefix str, depth i64, max-depth i64, show-hidden bool) (dir-c
     idx = 0
     ok = true
     (ok) {
-        name = ''
-        ok = false
-        fs.read-dir(dirp): {
-            ok -> {
-                name = it
-                ok = true
-            }
-
-            -> _
-        }
+        name, ok = read-entry(dirp)
         {
             ok -> {
                 skip = name == '.' || name == '..'
@@ -106,6 +105,15 @@ walk = (path str, prefix str, depth i64, max-depth i64, show-hidden bool) (dir-c
                         ; Count and recurse if directory
                         full = path - '/' - name
                         is-d = fs.is-dir(full)
+                        ; 符号链接防护：readlink 命中即不当作目录递归（P-5），避免成环。
+                        is-lnk = false
+                        lnk = fs.readlink(full)
+                        lnk: {
+                            ok -> is-lnk = true
+
+                            -> _
+                        }
+                        is-d = is-d && ! is-lnk
                         is-d -> {
 
                             #{overflow=wrap}

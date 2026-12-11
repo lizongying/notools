@@ -503,7 +503,7 @@ build-tree-from-flat = (git-dir str, paths str, hexoids str, modes-str str, coun
 
                         ; extract the sub-path (strip dir-name + '/' prefix)
                         #{overflow=wrap}
-                        sub-path = util.str-range(snm, slash-pos + 1, snm.len())
+                        sub-path = util.str-range(snm, slash-pos + 1, snm.len-bytes())
 
                         #{overflow=wrap}
                         sub-paths = sub-paths - sub-path - '\n'
@@ -699,8 +699,14 @@ person-line = (role str, p person-info) (out str) {
 ; parts as top-level scalars/strings (a struct return would lose the `str`
 ; fields, so we return them individually).
 parse-person-fields = (s str) (name str, email str, time i64, tz str) {
-    lt = s.index('<')
-    gt = s.index('>')
+    ; str.index returns a code-point offset; the slicing below is byte-based,
+    ; so convert once and keep -1 when absent.
+    lt-cp = s.index('<')
+    gt-cp = s.index('>')
+    lt = -1
+    gt = -1
+    lt-cp >= 0 -> lt = s.byte-index(lt-cp)
+    gt-cp >= 0 -> gt = s.byte-index(gt-cp)
     nm str = util.str-range(s, 0, lt)
     {
         nm.len() > 0 -> {
@@ -720,7 +726,7 @@ parse-person-fields = (s str) (name str, email str, time i64, tz str) {
     ; skip leading space(s) in rest
     rpos = 0
     !! {
-        rpos < rest.len() -> {
+        rpos < rest.len-bytes() -> {
             {
                 rest.byte(rpos) == 32 -> {
 
@@ -736,9 +742,9 @@ parse-person-fields = (s str) (name str, email str, time i64, tz str) {
             }
         }
     }
-    rest = util.str-range(rest, rpos, rest.len())
+    rest = util.str-range(rest, rpos, rest.len-bytes())
     sp i64 = util.find-byte-str(rest, 32, 0)
-    sp < 0 -> sp = rest.len()
+    sp < 0 -> sp = rest.len-bytes()
     ts str = util.str-range(rest, 0, sp)
     ti = ts.to-i64()
     ti: {
@@ -750,7 +756,7 @@ parse-person-fields = (s str) (name str, email str, time i64, tz str) {
     }
 
     #{overflow=wrap}
-    tz = util.str-range(rest, sp + 1, rest.len())
+    tz = util.str-range(rest, sp + 1, rest.len-bytes())
 }
 
 ; ═══════════════════════════════════════════════
@@ -1105,13 +1111,17 @@ read-commit-full = (git-dir str, o oid) (tree-oid oid, parenthex str, a-name str
         }
     }
     text str = d
-    idx = text.index('\n\n')
-    hend = text.len()
-    idx >= 0 -> hend = idx
+    idx-cp = text.index('\n\n')
+    idx-b = -1
+    hend = text.len-bytes()
+    idx-cp >= 0 -> {
+        idx-b = text.byte-index(idx-cp)
+        hend = idx-b
+    }
     message = ''
 
     #{overflow=wrap}
-    idx >= 0 -> message = util.str-range(text, idx + 2, text.len())
+    idx-b >= 0 -> message = util.str-range(text, idx-b + 2, text.len-bytes())
     tree-oid = oid.zero-oid()
     parenthex = ''
     a-name = ''
@@ -1129,7 +1139,7 @@ read-commit-full = (git-dir str, o oid) (tree-oid oid, parenthex str, a-name str
         nl < 0 -> nl = hend
         line str = util.str-range(text, pos, nl)
         line.starts-with('tree ') -> {
-            hx str = util.str-range(line, 5, line.len())
+            hx str = util.str-range(line, 5, line.len-bytes())
             toid oid
             tok bool = false
             oid.oid-from-hex(hx): {
@@ -1143,15 +1153,15 @@ read-commit-full = (git-dir str, o oid) (tree-oid oid, parenthex str, a-name str
             tok -> tree-oid = toid
         }
         line.starts-with('parent ') -> {
-            hx2 str = util.str-range(line, 7, line.len())
+            hx2 str = util.str-range(line, 7, line.len-bytes())
             parenthex = parenthex - hx2
         }
         line.starts-with('author ') -> {
-            ap str = util.str-range(line, 7, line.len())
+            ap str = util.str-range(line, 7, line.len-bytes())
             a-name, a-email, a-time, a-tz = parse-person-fields(ap)
         }
         line.starts-with('committer ') -> {
-            cp str = util.str-range(line, 10, line.len())
+            cp str = util.str-range(line, 10, line.len-bytes())
             c-name, c-email, c-time, c-tz = parse-person-fields(cp)
         }
 
@@ -1171,13 +1181,17 @@ read-commit-full = (git-dir str, o oid) (tree-oid oid, parenthex str, a-name str
 ;   c-name str, c-email str, c-time i64, c-tz str, message str, ok bool
 parse-commit-from-data = (d str) (tree-oid oid, parenthex str, a-name str, a-email str, a-time i64, a-tz str, c-name str, c-email str, c-time i64, c-tz str, message str, ok bool) {
     text = d
-    idx = text.index('\n\n')
+    idx-cp = text.index('\n\n')
+    idx-b = -1
     hend = text.len-bytes()
-    idx >= 0 -> hend = idx
+    idx-cp >= 0 -> {
+        idx-b = text.byte-index(idx-cp)
+        hend = idx-b
+    }
     message = ''
 
     #{overflow=wrap}
-    idx >= 0 -> message = util.str-range(text, idx + 2, text.len-bytes())
+    idx-b >= 0 -> message = util.str-range(text, idx-b + 2, text.len-bytes())
     tree-oid = oid.zero-oid()
     parenthex = ''
     a-name = ''
@@ -1195,7 +1209,7 @@ parse-commit-from-data = (d str) (tree-oid oid, parenthex str, a-name str, a-ema
         nl < 0 -> nl = hend
         line str = util.str-range(text, pos, nl)
         line.starts-with('tree ') -> {
-            hx str = util.str-range(line, 5, line.len())
+            hx str = util.str-range(line, 5, line.len-bytes())
             toid oid
             tok bool = false
             oid.oid-from-hex(hx): {
@@ -1209,15 +1223,15 @@ parse-commit-from-data = (d str) (tree-oid oid, parenthex str, a-name str, a-ema
             tok -> tree-oid = toid
         }
         line.starts-with('parent ') -> {
-            hx2 str = util.str-range(line, 7, line.len())
+            hx2 str = util.str-range(line, 7, line.len-bytes())
             parenthex = parenthex - hx2
         }
         line.starts-with('author ') -> {
-            ap str = util.str-range(line, 7, line.len())
+            ap str = util.str-range(line, 7, line.len-bytes())
             a-name, a-email, a-time, a-tz = parse-person-fields(ap)
         }
         line.starts-with('committer ') -> {
-            cp str = util.str-range(line, 10, line.len())
+            cp str = util.str-range(line, 10, line.len-bytes())
             c-name, c-email, c-time, c-tz = parse-person-fields(cp)
         }
 
@@ -1261,13 +1275,17 @@ read-tag-full = (git-dir str, o oid) (obj oid, obj-type str, tag str, t-name str
         }
     }
     text str = d
-    idx = text.index('\n\n')
-    hend = text.len()
-    idx >= 0 -> hend = idx
+    idx-cp = text.index('\n\n')
+    idx-b = -1
+    hend = text.len-bytes()
+    idx-cp >= 0 -> {
+        idx-b = text.byte-index(idx-cp)
+        hend = idx-b
+    }
     message = ''
 
     #{overflow=wrap}
-    idx >= 0 -> message = util.str-range(text, idx + 2, text.len())
+    idx-b >= 0 -> message = util.str-range(text, idx-b + 2, text.len-bytes())
     obj = oid.zero-oid()
     obj-type = ''
     tag = ''
@@ -1282,7 +1300,7 @@ read-tag-full = (git-dir str, o oid) (obj oid, obj-type str, tag str, t-name str
         nl < 0 -> nl = hend
         line str = util.str-range(text, pos, nl)
         line.starts-with('object ') -> {
-            hx str = util.str-range(line, 7, line.len())
+            hx str = util.str-range(line, 7, line.len-bytes())
             tobj oid
             took bool = false
             oid.oid-from-hex(hx): {
@@ -1296,13 +1314,13 @@ read-tag-full = (git-dir str, o oid) (obj oid, obj-type str, tag str, t-name str
             took -> obj = tobj
         }
         line.starts-with('type ') -> {
-            obj-type = util.str-range(line, 5, line.len())
+            obj-type = util.str-range(line, 5, line.len-bytes())
         }
         line.starts-with('tag ') -> {
-            tag = util.str-range(line, 4, line.len())
+            tag = util.str-range(line, 4, line.len-bytes())
         }
         line.starts-with('tagger ') -> {
-            gp str = util.str-range(line, 7, line.len())
+            gp str = util.str-range(line, 7, line.len-bytes())
             t-name, t-email, t-time, t-tz = parse-person-fields(gp)
         }
 
@@ -1493,6 +1511,10 @@ checkout-tree = (git-dir str, tree-oid oid, dest-dir str) (ok bool) {
             mode == 16384 -> {
 
                 ; subtree — create directory and recurse
+                util.has-symlink-component(dest-dir, full-path) -> {
+                    print('error: refusing to checkout through symlink: ' - nm)
+                    return
+                }
                 util.mkdir-all(full-path)
                 sub-ok = checkout-tree(git-dir, entry-oid, full-path)
                 ; X-4: propagate recursive checkout failure
@@ -1508,10 +1530,16 @@ checkout-tree = (git-dir str, tree-oid oid, dest-dir str) (ok bool) {
                 b-kind, b-data, b-ok = read-loose(git-dir, entry-oid)
                 b-ok -> {
 
+                    ; never follow a pre-existing work-tree symlink: writing
+                    ; through it would land outside dest-dir
+                    util.has-symlink-component(dest-dir, full-path) -> {
+                        print('error: refusing to checkout through symlink: ' - nm)
+                        return
+                    }
                     ; ensure parent directory exists
                     slash = full-path.rindex('/')
                     slash >= 0 -> {
-                        parent = util.str-range(full-path, 0, slash)
+                        parent = util.str-range(full-path, 0, full-path.byte-index(slash))
                         util.mkdir-all(parent)
                     }
                     ; X-4: write failure aborts checkout (ok stays false)
@@ -1539,7 +1567,7 @@ remove-stale-files = (git-dir str, tree-oid oid, dest-dir str) (ok bool) {
 
     ; scan the working directory and remove files not in flat-paths
     dest-dir.len-bytes() > 0 -> {
-        remove-stale-dir(git-dir, dest-dir, dest-dir, flat-paths, flat-count)
+        remove-stale-dir(dest-dir, dest-dir, dest-dir, flat-paths, flat-count)
     }
 }
 
@@ -1583,7 +1611,11 @@ remove-stale-dir = (base-dir str, dir str, cur-prefix str, flat-paths str, flat-
                     rel-path = util.str-range(full-path, base-len + 1, full-len)
                 }
                 isf = fs.is-file(full-path)
-                isf -> {
+                isl = util.is-symlink(full-path)
+
+                ; A symlink must never be recursed into: is-dir follows the
+                ; link, so walking it would delete files outside the work tree.
+                isf || isl -> {
 
                     ; check if this file is in the target set
                     in-target = false
@@ -1607,7 +1639,7 @@ remove-stale-dir = (base-dir str, dir str, cur-prefix str, flat-paths str, flat-
                         fs.remove(full-path)
                     }
                 }
-                ! isf -> {
+                ! isl && ! isf -> {
                     isd = fs.is-dir(full-path)
                     isd -> {
 

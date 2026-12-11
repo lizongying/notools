@@ -1,10 +1,37 @@
 # notools/src/tee.tee
 
-write-one = (f str, data str) {
-    fd = fs.open-write(f)
-    n = data.len()
-    fs.write(fd, data, n)
-    fs.close(fd)
+; write-one writes data to f, appending when append is true. Uses
+; fs.file-opts so -a opens with O_APPEND instead of truncating.
+write-one = (f str, data str, append bool) {
+    ; choose the mode up front: file-mode.write carries O_TRUNC in its base
+    ; flags, so -a must select file-mode.append instead of just OR-ing a flag.
+    mode-val = file-mode.write
+    append -> mode-val = file-mode.append
+    opts = file-opts{
+        mode: mode-val,
+        perm: file-perm.perm-644,
+        excl: false,
+        truncate: false,
+        append: false,
+    }
+    f-opt = fs.open(f, opts)
+    f-opt: {
+        ok -> {
+            fh = it
+            b = data.to-bytes()
+            n = b.len()
+            w = fs.write(fh.fd, b, n)
+            fh.close()
+            w != n -> {
+                eprint('tee: ' - f - ': short write')
+                return
+            }
+        }
+
+        err -> eprint('tee: ' - f - ': ' - it)
+
+        nil -> eprint('tee: ' - f - ': cannot open')
+    }
 }
 
 tee-run = () {
@@ -39,6 +66,6 @@ tee-run = () {
 
             -> ''
         }
-        write-one(fp, content)
+        write-one(fp, content, append)
     }
 }

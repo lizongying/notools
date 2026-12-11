@@ -13,6 +13,7 @@ gzip-cmd = () {
     decompress = false
     keep = false
     has-file = false
+    had-error = false
 
     i = 2
     (i < argc) {
@@ -44,22 +45,39 @@ gzip-cmd = () {
                     }
                     continue
                 }
-                content []byte
-                r = fs.read-bytes(f)
-                r: {
-                    ok -> content = it
+                data []byte
+                rd-ok = false
+                data, rd-ok = read-whole(f)
+                ! rd-ok -> {
+                    eprint('gzip: ' - f - ': read failed')
 
-                    nil -> {
-                    }
+                    #{overflow=wrap}
+                    i = i + 1: {
+                        ok -> it
 
-                    err -> {
+                        -> _
                     }
+                    had-error = true
+                    continue
                 }
-                data = content
 
                 {
                     decompress -> {
-                        out []byte = gzip.decompress(data)
+                        out []byte
+                        gz-ok = false
+                        out, gz-ok = archive-safe-gunzip(data)
+                        ! gz-ok -> {
+                            eprint('gzip: ' - f - ': not in gzip format')
+
+                            #{overflow=wrap}
+                            i = i + 1: {
+                                ok -> it
+
+                                -> _
+                            }
+                            had-error = true
+                            continue
+                        }
                         {
                             to-stdout -> {
 
@@ -82,8 +100,8 @@ gzip-cmd = () {
 
                                 #{overflow=wrap}
                                 f.ends-with('.gz') -> out-name = f.slice(0, f.len() - 3)
-                                fs.write-file(out-name, out)
-                                ! keep -> fs.remove(f)
+                                op-ok = finish-archive-op(f, out-name, out, keep)
+                                ! op-ok -> had-error = true
                             }
                         }
                     }
@@ -104,8 +122,8 @@ gzip-cmd = () {
 
                             -> {
                                 out-name = f - '.gz'
-                                fs.write-file(out-name, out)
-                                ! keep -> fs.remove(f)
+                                op-ok = finish-archive-op(f, out-name, out, keep)
+                                ! op-ok -> had-error = true
                             }
                         }
                     }
@@ -126,5 +144,7 @@ gzip-cmd = () {
             eprint('gzip: no input files')
             exit(1)
         }
+
+        had-error -> exit(1)
     }
 }

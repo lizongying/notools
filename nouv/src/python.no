@@ -1,5 +1,6 @@
 # nouv/src/utils
 # nouv/src/version
+# nouv/src/registry
 
 ; python.no — Python version management
 ;
@@ -341,6 +342,19 @@ install-version = (ver str) (ok bool) {
         }
     }
 
+    ; integrity check: must obtain the official sha256 and verify the archive
+    ; before extracting anything; fails closed when no trusted hash exists
+    ; (matches installer.no's refuse-unverified-download policy).
+    digest = fetch-python-digest(url)
+    verified = registry.verify-hash(archive-path, digest)
+    {
+        ! verified -> {
+            print('error: Python archive failed integrity check; refusing to install')
+            fs.remove(archive-path)
+            return
+        }
+    }
+
     ; extract
     print('Extracting...')
     p3 = path{
@@ -373,6 +387,10 @@ install-version = (ver str) (ok bool) {
             count = archive.count()
             i <- [0..count): {
                 name = archive.name(i)
+                ; Zip-Slip 防护：归档条目名不得逃逸 target-dir
+                ; （绝对路径 / '..' 段 / 反斜杠），不安全条目直接跳过。
+                safe = safe-archive-name(name)
+                ! safe -> continue
                 {
                     archive.is-dir(i) -> {
                         dir-path = target-dir - '/' - name
@@ -438,6 +456,68 @@ install-version = (ver str) (ok bool) {
         -> {
             print('error: installation verification failed')
         }
+    }
+}
+
+; ═══════════════════════════════════════════════
+; fetch-python-digest — 拉取 <asset>.sha256 中的官方校验和（首个 hex token）。
+; 网络失败 / 非 200 / 空内容 / 非 64 位 hex 一律返回 ''，由调用方 fail closed。
+; ═══════════════════════════════════════════════
+
+fetch-python-digest = (url str) (digest str) {
+    digest = ''
+    resp = http.get(url - '.sha256')
+    resp: {
+        ok -> {
+            it.status-code != 200 -> {
+                return
+            }
+            text = utils.trim-str(it.body)
+            {
+                text.len() == 0 -> return
+            }
+            ; 官方 .sha256 形如 "<hex>  <filename>"，取首个空白前的 token
+            cut = text.len()
+            sp = utils.index-str(text, ' ')
+            sp >= 0 -> cut = sp
+            nl = utils.index-str(text, '\n')
+            nl >= 0 -> {
+                nl < cut -> cut = nl
+            }
+            tok = utils.slice-str(text, 0, cut)
+            tok = utils.trim-str(tok)
+            {
+                tok.len() >= 64 -> {
+                    digest = utils.slice-str(tok, 0, 64)
+                    digest = digest.to-lower()
+                }
+            }
+        }
+
+        nil -> _
+        err -> _
+    }
+}
+
+; ═══════════════════════════════════════════════
+; safe-archive-name — tar 条目名安全检查（防 Zip-Slip 路径穿越）。
+; 拒绝空名、绝对路径、反斜杠以及任何 '..' 路径段。
+; ═══════════════════════════════════════════════
+
+safe-archive-name = (name str) (ok bool) {
+    ok = true
+    name.len() == 0 -> ok = false
+    utils.starts-with-str(name, '/') -> ok = false
+    utils.contains-str(name, '\\') -> ok = false
+    parts = utils.split-str(name, '/')
+    i <- [0..parts.len()): {
+        seg = ''
+        parts[i]: {
+            ok -> seg = it
+
+            -> _
+        }
+        seg == '..' -> ok = false
     }
 }
 

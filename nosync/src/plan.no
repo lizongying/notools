@@ -10,9 +10,9 @@
 
 source-basename = (path str) (name str) {
     trimmed = path
-    trimmed.ends-with('/') -> trimmed = trimmed.slice(0, sub-index(trimmed.len-bytes(), 1))
+    trimmed.ends-with('/') -> trimmed = trimmed.slice(0, sub-index(trimmed.len(), 1))
     slash = trimmed.rindex('/')
-    slash >= 0 -> name = trimmed.slice(add-index(slash, 1), trimmed.len-bytes())
+    slash >= 0 -> name = trimmed.slice(add-index(slash, 1), trimmed.len())
     slash < 0 -> name = trimmed
     name = name.copy()
 }
@@ -139,9 +139,9 @@ append-mapped-source = () {
     }
     STATE.source-directory && ! STATE.content-mode -> {
         trimmed = STATE.src-root
-        trimmed.ends-with('/') -> trimmed = trimmed.slice(0, sub-index(trimmed.len-bytes(), 1))
+        trimmed.ends-with('/') -> trimmed = trimmed.slice(0, sub-index(trimmed.len(), 1))
         slash = trimmed.rindex('/')
-        slash >= 0 -> STATE.scratch-mapped.push-str(trimmed.slice(add-index(slash, 1), trimmed.len-bytes()))
+        slash >= 0 -> STATE.scratch-mapped.push-str(trimmed.slice(add-index(slash, 1), trimmed.len()))
         slash < 0 -> STATE.scratch-mapped.push-str(trimmed)
         STATE.scratch-rel != '' -> {
             STATE.scratch-mapped.push-str('/')
@@ -271,6 +271,30 @@ plan-source-entry = (index i64, opts options) (ok bool) {
     }
 }
 
+; 按字节剥离 wrapped 前缀。str.slice 是码点下标，UTF-8 base 的字节长度
+; 直接当下标会错位，把仍存在于源中的目标条目判成“未保护”，--delete 随之误删。
+; 切片与解码放在独立帧：本编译器对同帧嵌套的 ?[]byte/?str 交接不稳。
+strip-wrapped-prefix = (rel str, base str) (stripped str, ok bool) {
+    prefix-len = add-index(base.len-bytes(), 1)
+    bytes-opt = rel.slice-bytes(prefix-len, rel.len-bytes())
+    bytes-opt: {
+        ok -> {
+            text-opt = it.to-str()
+            text-opt: {
+                ok -> {
+                    stripped = it
+                    ok = true
+                    return
+                }
+
+                -> return
+            }
+        }
+
+        -> return
+    }
+}
+
 source-protects-destination = (rel str, opts options) (protected bool) {
     protected = false
     STATE.source-directory -> {
@@ -285,7 +309,12 @@ source-protects-destination = (rel str, opts options) (protected bool) {
                 protected = true
                 return
             }
-            rel = rel.slice(base.len-bytes() + 1, rel.len-bytes())
+            stripped, stripped-ok = strip-wrapped-prefix(rel, base)
+            ! stripped-ok -> {
+                protected = true
+                return
+            }
+            rel = stripped
         }
     }
     index = find-source-index(rel)

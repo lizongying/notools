@@ -1,0 +1,132 @@
+; compress-util.no — shared helpers for the compression/decompression family
+; (gzip/gunzip/bzip2/bunzip2/compress/uncompress/lzma/unlzma/xz/unxz/
+;  zstd/unzstd).
+;
+; 這些工具過去共同的模式是：讀取失敗靜默繼續、解壓結果不檢查、
+; 寫檔回傳值直接丟棄、然後無條件刪除原檔。當檔名不含對應後綴時
+; （例如 `gunzip README.md`），out-name 會等於輸入檔名，於是先覆蓋
+; 再刪除，等於把原檔徹底毀掉（X-4 / T-4）。以下 helper 把「讀取」
+; 與「寫出後才可刪除」收成一致且安全的行為。
+
+; read-whole — 讀入整個檔案為 []byte。失敗（nil/err）回 ok=false，
+; 呼叫端必須中止，不得用空內容繼續。
+read-whole = (f str) (data []byte, ok bool) {
+    ok = false
+    r = fs.read-bytes(f)
+    r: {
+        ok -> {
+            data = it
+            ok = true
+        }
+
+        nil -> {
+        }
+
+        err -> {
+        }
+    }
+}
+
+; ---------------------------------------------------------------------
+; 格式哨兵：標準庫的 decompress（gzip/xz/zstd/bzip2）對非對應格式的
+; 輸入完全沒有驗證，會一路讀出範圍外的 0 並在 inflate/huffman 迴圈裡
+; 無限自旋（實測 `gunzip README` 會 100% CPU 卡死）。這些 helper 先做
+; magic/長度檢查，呼叫端據此拒絕，避免掛死。
+; ---------------------------------------------------------------------
+
+; byte-at — 索引 []byte，越界回 0（逐一展開 option match）
+byte-at = (data []byte, i i64) (v i64) {
+    v = 0
+    x = data[i]: {
+        ok -> it
+
+        -> _
+    }
+    v = x
+}
+
+; archive-gzip-ok — RFC 1952：1f 8b、CM=8、FLG 保留位元必須為 0，
+; 且至少要有 header(10) + trailer(8)
+archive-gzip-ok = (data []byte) (yes bool) {
+    yes = false
+    data.len() < 18 -> return
+    b0 = byte-at(data, 0)
+    b1 = byte-at(data, 1)
+    b2 = byte-at(data, 2)
+    b3 = byte-at(data, 3)
+    b0 == 31 && b1 == 139 && b2 == 8 && (b3 & 224) == 0 -> yes = true
+}
+
+; archive-xz-ok — xz magic fd 37 7a 58 5a 00
+archive-xz-ok = (data []byte) (yes bool) {
+    yes = false
+    data.len() < 6 -> return
+    byte-at(data, 0) == 253 && byte-at(data, 1) == 55 && byte-at(data, 2) == 122 && byte-at(data, 3) == 88 && byte-at(data, 4) == 90 && byte-at(data, 5) == 0 -> yes = true
+}
+
+; archive-zstd-ok — zstd frame magic 28 b5 2f fd
+archive-zstd-ok = (data []byte) (yes bool) {
+    yes = false
+    data.len() < 4 -> return
+    byte-at(data, 0) == 40 && byte-at(data, 1) == 181 && byte-at(data, 2) == 47 && byte-at(data, 3) == 253 -> yes = true
+}
+
+; archive-bzip2-ok — 'BZh' + level 1..9
+archive-bzip2-ok = (data []byte) (yes bool) {
+    yes = false
+    data.len() < 4 -> return
+    byte-at(data, 0) == 66 && byte-at(data, 1) == 90 && byte-at(data, 2) == 104 -> {
+        lvl = byte-at(data, 3)
+        (lvl >= 49 && lvl <= 57) -> yes = true
+    }
+}
+
+; archive-safe-gunzip — 確認是 gzip 元件後才可呼叫 stdlib decompress
+archive-safe-gunzip = (data []byte) (out []byte, ok bool) {
+    ok = false
+    ! archive-gzip-ok(data) -> return
+    out = gzip.decompress(data)
+    ok = true
+}
+
+; archive-safe-xz
+archive-safe-xz = (data []byte) (out []byte, ok bool) {
+    ok = false
+    ! archive-xz-ok(data) -> return
+    out = xz.decompress(data)
+    ok = true
+}
+
+; archive-safe-zstd
+archive-safe-zstd = (data []byte) (out []byte, ok bool) {
+    ok = false
+    ! archive-zstd-ok(data) -> return
+    out = zstd.decompress(data)
+    ok = true
+}
+
+; archive-safe-bzip2
+archive-safe-bzip2 = (data []byte) (out []byte, ok bool) {
+    ok = false
+    ! archive-bzip2-ok(data) -> return
+    out = bzip2.decompress(data)
+    ok = true
+}
+
+; finish-archive-op — 把（解）壓縮結果寫到 out-name；只有寫成功後才刪除
+; 原檔 f。物件後綴不符時 out-name == f，此時拒絕執行，避免覆蓋並刪除原檔。
+; 回 ok bool：true 表示輸出完成（keep=false 時原檔已刪除）。
+finish-archive-op = (f str, out-name str, out []byte, keep bool) (ok bool) {
+    ok = false
+    out-name == f -> {
+        eprint('archive: ' - f - ': unknown suffix (refusing to overwrite input)')
+        return
+    }
+    w = fs.write-file(out-name, out)
+    ! w -> {
+        eprint('archive: ' - out-name - ': write failed')
+        return
+    }
+    ! keep -> fs.remove(f)
+    ok = true
+}

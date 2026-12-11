@@ -19,13 +19,22 @@ is-link = (path str) (yes bool) {
     }
 }
 
-; is-forbidden-root — 递归删除的护栏：拒绝根、'.'、'..'、空路径及裸 '/'。
-; 这些路径一旦递归会清空整棵文件系统树（T-3）。
+; is-forbidden-root — 递归删除的护栏：拒绝一切“归一化后指向根、当前目录
+; 或当前目录任意祖先”的路径。
+; 只做字符串精确匹配会被 '/..'、'//'、'/.'、'foo/..' 之类绕过（T-3），
+; 因此先用 fs.realpath 归一化再判定；realpath 无法解析时 fail closed。
 is-forbidden-root = (path str) (yes bool) {
     yes = false
     path.len-bytes() == 0 -> yes = true
-    path == '.' || path == '..' || path == '/' -> yes = true
-    ; 去掉尾部 '/' 后仍需排除（如 'foo/' 允许，但 '/' 已覆盖）
+    rp = fs.realpath(path)
+    rp == '' -> yes = true
+    rp == '/' -> yes = true
+    cwd-rp = fs.realpath(os.get-wd())
+    cwd-rp != '' -> {
+        ; rp == cwd（含 '.'）或 rp 是 cwd 的祖先（含 '..'、'foo/..'）
+        rp == cwd-rp -> yes = true
+        cwd-rp.starts-with(rp - '/') -> yes = true
+    }
 }
 
 ; remove-recursive removes a directory and all its contents.

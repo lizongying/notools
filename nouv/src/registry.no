@@ -14,7 +14,8 @@
 ;   - Netrc file (~/.netrc)
 ;
 ; API:
-;   get-package-info(name str) (info ?str) — get package metadata
+;   get-package-info(name str) (info ?str) — get package metadata (latest version)
+;   fetch-package-json-version(name str, ver str) (body ?str) — version-specific PyPI JSON as flat info
 ;   get-simple-index(name str) (index ?str) — get simple index
 ;   get-package-versions(name str) (versions ?str) — list versions
 ;   get-latest-version(name str) (ver ?str) — get latest version
@@ -116,6 +117,22 @@ fetch-package-json = (name str) (body ?str) {
 
     base = get-json-url()
     url = base - name - '/json'
+
+    status, raw, ok = httpclient.http-get-bytes(url)
+    ok -> {
+        status == 200 -> body = jsonx.parse-package-json-native(raw)
+    }
+}
+
+; fetch-package-json-version — fetch a specific version's PyPI JSON metadata
+; and decode to the flat info string. The version-specific endpoint's top-level
+; `urls` array holds exactly that version's files. Returns nil on any failure
+; (no fallback to the latest version, which would silently install the wrong
+; artifact).
+fetch-package-json-version = (name str, ver str) (body ?str) {
+    body = nil
+
+    url = PYPI-JSON-URL - name - '/' - ver - '/json'
 
     status, raw, ok = httpclient.http-get-bytes(url)
     ok -> {
@@ -260,7 +277,7 @@ download-package = (name str, ver str, dest str) (ok bool) {
 
 ; get-wheel-url — get the wheel download URL for a package version
 get-wheel-url = (name str, ver str) (url ?str) {
-    info-opt = get-package-info(name)
+    info-opt = fetch-package-json-version(name, ver)
     info-opt: {
         ok -> {
             url-opt = get-info-field(it, 'wheel-url')
@@ -285,7 +302,7 @@ get-wheel-url = (name str, ver str) (url ?str) {
 
 ; get-sdist-url — get the source distribution URL for a package version
 get-sdist-url = (name str, ver str) (url ?str) {
-    info-opt = get-package-info(name)
+    info-opt = fetch-package-json-version(name, ver)
     info-opt: {
         ok -> {
             url-opt = get-info-field(it, 'sdist-url')
@@ -312,7 +329,7 @@ get-sdist-url = (name str, ver str) (url ?str) {
 get-package-hashes = (name str, ver str) (hashes str) {
     hashes = ''
 
-    info-opt = get-package-info(name)
+    info-opt = fetch-package-json-version(name, ver)
     info-opt: {
         ok -> {
             info = it

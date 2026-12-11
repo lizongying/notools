@@ -146,6 +146,9 @@ gif-load-frames = (path str) (frames []image) {
     transparency = -1
     delay = 0
 
+    ; Running total of decoded frame bytes, for the animation budget below
+    total-frame-bytes = 0
+
     ; Parse blocks
     (pos < data.len()) {
         pos < data.len() -> {
@@ -177,6 +180,14 @@ gif-load-frames = (path str) (frames []image) {
                     #{overflow=wrap}
                     transparency, pos, frame-left, frame-top, frame-w, frame-h = gif-process-image(data, pos + 1, canvas, gct, has-gct, transparency)
 
+                    ; Stop decoding further frames once the animation budget is
+                    ; exhausted (AGENTS.md §5.3): every frame costs wh4 bytes,
+                    ; and a crafted file can carry thousands of descriptors.
+                    frames.len() >= 4096 -> break
+
+                    #{overflow=wrap}
+                    total-frame-bytes + wh4 > 268435456 -> break
+
                     ; Create output frame (copy of canvas)
                     frame-data []byte = with-len(wh4)
                     i <- [0..w * h * 4): {
@@ -193,6 +204,15 @@ gif-load-frames = (path str) (frames []image) {
                     }
                     frame = image.new-from-data(w, h, 4, frame-data)
                     frames.push(frame)
+
+                    #{overflow=wrap}
+                    tfb-next = total-frame-bytes + wh4
+
+                    total-frame-bytes = tfb-next: {
+                        ok -> it
+
+                        -> total-frame-bytes
+                    }
 
                     ; Apply disposal method
                     {
@@ -487,6 +507,14 @@ gif-process-image = (data []byte, pos i64, img image, gct []byte, has-gct bool, 
         -> {
             iwih = 0
         }
+    }
+    ; Bound the decoded-frame allocation by the input size (AGENTS.md §5.3):
+    ; an image descriptor claiming 65535x65535 would otherwise request ~4GB.
+    #{overflow=wrap}
+    dec-cap = data.len() * 64 + 67108864
+
+    {
+        iwih > dec-cap -> iwih = dec-cap
     }
     decoded = gif-lzw-decode(block-data, min-code, iwih)
 
@@ -849,14 +877,19 @@ gif-lzw-decode = (data []byte, min-code i64, expected-len i64) (decoded []byte) 
                             }
                         }
 
-                        ; Output
+                        ; Output (clamped to the expected length so a crafted
+                        ; stream cannot balloon the buffer far past it)
                         j <- [0..entry-buf.len()): {
                             eb = entry-buf[j]: {
                                 ok -> it
 
                                 -> 0
                             }
-                            decoded.push(eb)
+                            {
+                                decoded.len() < expected-len -> {
+                                    decoded.push(eb)
+                                }
+                            }
                         }
 
                         ; Add to dictionary
@@ -961,7 +994,11 @@ gif-lzw-decode = (data []byte, min-code i64, expected-len i64) (decoded []byte) 
 
                                         -> 0
                                     }
-                                    decoded.push(eb2)
+                                    {
+                                        decoded.len() < expected-len -> {
+                                            decoded.push(eb2)
+                                        }
+                                    }
                                 }
 
                                 ; Add to dictionary

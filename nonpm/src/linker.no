@@ -53,6 +53,93 @@ package-dir = (store-dir str, name str, ver str) (path str) {
 }
 
 ; ═══════════════════════════════════════════════
+; Input validation & pure-Nolang filesystem helpers
+; Package names, versions, and bin names come from registry metadata and
+; package.json (untrusted). They must be single safe path components before
+; being joined into paths or passed anywhere near a shell (AGENTS.md §5.3).
+; ═══════════════════════════════════════════════
+
+; safe-component — single path component: [A-Za-z0-9._-]+ but not "." / ".."
+safe-component = (s str) (ok bool) {
+    ok = false
+    n = s.len()
+    n > 0 -> {
+        ok = true
+        i <- [0..n): {
+            c = s.byte(i)
+            {
+                c >= 48 && c <= 57 || c >= 65 && c <= 90 || c >= 97 && c <= 122 || c == 95 || c == 45 || c == 46 -> {
+
+                }
+
+                -> {
+                    ok = false
+                }
+            }
+        }
+        ok && (s == '.' || s == '..') -> ok = false
+    }
+}
+
+; safe-pkg-name — npm package name: plain component or "@scope/name"
+safe-pkg-name = (s str) (ok bool) {
+    ok = false
+    {
+        s.starts-with('@') -> {
+            slash = s.index('/')
+            {
+                slash > 0 -> {
+                    scope = s.slice(1, slash)
+                    rest = s.slice(slash + 1, s.len-bytes())
+                    {
+                        ! rest.contains('/') && safe-component(scope) && safe-component(rest) -> ok = true
+                    }
+                }
+            }
+        }
+
+        -> {
+            safe-component(s) -> ok = true
+        }
+    }
+}
+
+; remove-any — delete a file, symlink (without following it), or directory
+; tree without shelling out to rm -rf.
+remove-any = (p str) {
+    lt = fs.readlink(p)
+    is-link = false
+    lt: {
+        ok -> is-link = true
+
+        nil -> {
+
+        }
+
+        err -> {
+
+        }
+    }
+    is-link -> fs.remove(p)
+
+    ! is-link && fs.is-dir(p) -> {
+        entries = fs.dir-entries(p)
+        n = entries.len()
+        i <- [0..n): {
+            e = entries[i]: {
+                ok -> it
+
+                -> ''
+            }
+            remove-any(p - '/' - e)
+        }
+        fs.rmdir(p)
+    }
+
+    ! is-link && fs.is-file(p) -> fs.remove(p)
+}
+
+; ═══════════════════════════════════════════════
 ; link-package — create symlink from node_modules to store entry
 ; store-dir str — virtual store root
 ; name str — package name
@@ -63,6 +150,17 @@ package-dir = (store-dir str, name str, ver str) (path str) {
 
 link-package = (store-dir str, name str, ver str, dest-dir str) (ok bool) {
     ok = false
+    {
+        ! safe-pkg-name(name) -> {
+            print('linker: rejecting unsafe package name: ' - name)
+            return
+        }
+
+        ! is-concrete-version(ver) -> {
+            print('linker: rejecting unsafe version: ' - ver)
+            return
+        }
+    }
     pkg-path = package-dir(store-dir, name, ver)
 
     ; create node_modules if needed
@@ -84,27 +182,23 @@ link-package = (store-dir str, name str, ver str, dest-dir str) (ok bool) {
                 mk.make-dir()
             }
 
-            #{overflow=wrap}
-            pkg-name = ''
-            name.slice(slash-pos + 1, name.len-bytes()): {
-                ok -> pkg-name = it
+            ; str.slice 的口徑是 ?str（見 vet qwl2enr7）：直接賦值會讓
+            ; pkg-name 變成 option，後續 pkg-name.len() 語意失真。
+            ; 先在獨立 match 裡解包成純 str 再用。
+            pkg-name = name.slice(slash-pos + 1, name.len()): {
+                ok -> it
 
-                -> _
+                nil || err -> ''
             }
-            dest = scope-dir - '/' - pkg-name
+            pkg-name.len() > 0 -> dest = scope-dir - '/' - pkg-name
         }
     }
 
-    ; remove existing symlink or file
-    fs.is-file(dest) -> fs.remove(dest)
-    fs.is-dir(dest) -> {
-        process.process-system('rm -rf ' - dest)
-    }
+    ; remove existing entry (pure Nolang, no shell)
+    remove-any(dest)
 
     ; create symlink
-    cmd = 'ln -s ' - pkg-path - ' ' - dest
-    code = process.process-system(cmd)
-    ok = code == 0
+    ok = fs.symlink(pkg-path, dest)
 }
 
 ; ═══════════════════════════════════════════════
@@ -395,13 +489,22 @@ link-bin = (pkg-path str, bin-name str, bin-dir str, pkg-name str) {
         }
         p.make-dir()
     }
+    {
+        ! safe-component(bin-name) -> {
+            print('linker: rejecting unsafe bin name: ' - bin-name)
+            return
+        }
+    }
+
     target = pkg-path - '/' - bin-name
     link = bin-dir - '/' - bin-name
 
-    ; remove existing
-    fs.is-file(link) -> fs.remove(link)
-    cmd = 'ln -s ' - target - ' ' - link
-    process.process-system(cmd)
+    ; remove existing (pure Nolang, no shell)
+    remove-any(link)
+
+    ; create symlink; chmod still goes through the shell but every path
+    ; component has been validated above
+    fs.symlink(target, link)
     process.process-system('chmod +x ' - link)
 }
 

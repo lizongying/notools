@@ -5,6 +5,28 @@
 # nosync/src/platform
 # nosync/src/walk
 
+; 按字节提取前缀并在独立帧解码：?[]byte/?str 交接在同一调用帧内不稳。
+prefix-component = (path str, prefix-len i64) (component str, ok bool) {
+    component = ''
+    bytes-opt = path.slice-bytes(0, prefix-len)
+    bytes-opt: {
+        ok -> {
+            text-opt = it.to-str()
+            text-opt: {
+                ok -> {
+                    component = it
+                    ok = true
+                    return
+                }
+
+                -> return
+            }
+        }
+
+        -> return
+    }
+}
+
 canonical-within = (root str, path str) (inside bool) {
     inside = false
     root == '' -> return
@@ -12,17 +34,22 @@ canonical-within = (root str, path str) (inside bool) {
         inside = true
         return
     }
+    ; 按字节截取前缀：str.slice 的上下标是码点，root 含多字节字符时
+    ; len-bytes() 会被 clamp 成整个 path，overlap 检查随之漏报。
+    prefix-len = root.len-bytes()
     root.ends-with('/') -> {
-        path.len-bytes() >= root.len-bytes() -> {
-            component = path.slice(0, root.len-bytes())
+        path.len-bytes() >= prefix-len -> {
+            component, decoded = prefix-component(path, prefix-len)
+            ! decoded -> return
             platform-path-equal(component, root) -> inside = true
         }
         return
     }
-    path.len-bytes() <= root.len-bytes() -> return
-    component = path.slice(0, root.len-bytes())
+    path.len-bytes() <= prefix-len -> return
+    component, decoded = prefix-component(path, prefix-len)
+    ! decoded -> return
     ! platform-path-equal(component, root) -> return
-    separator = path.byte(root.len-bytes())
+    separator = path.byte(prefix-len)
     separator: {
         ok -> inside = it == 47
 
@@ -34,7 +61,7 @@ trim-root-path = (path str) (trimmed str) {
     trimmed = path
     drive-root = trimmed.len-bytes() == 3 && trimmed.byte(1) == 58
     ! drive-root && trimmed.len-bytes() > 1 -> {
-        trimmed.ends-with('/') -> trimmed = trimmed.slice(0, sub-index(trimmed.len-bytes(), 1))
+        trimmed.ends-with('/') -> trimmed = trimmed.slice(0, sub-index(trimmed.len(), 1))
     }
 }
 
@@ -63,13 +90,13 @@ resolve-ancestor = (path str) (ok bool) {
             continue
         }
         slash == 0 -> {
-            component = current.slice(1, current.len-bytes())
+            component = current.slice(1, current.len())
             suffix == '' -> suffix = component
             suffix != '' -> suffix = component - '/' - suffix
             current = '/'
             continue
         }
-        component = current.slice(add-index(slash, 1), current.len-bytes())
+        component = current.slice(add-index(slash, 1), current.len())
         {
             suffix == '' -> suffix = component
 

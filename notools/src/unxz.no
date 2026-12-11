@@ -10,6 +10,7 @@ unxz-cmd = () {
     to-stdout = false
     keep = false
     has-file = false
+    had-error = false
 
     i = 2
     (i < argc) {
@@ -33,6 +34,7 @@ unxz-cmd = () {
 
                 ! fs.is-file(f) -> {
                     eprint('unxz: ' - f - ': No such file')
+                    had-error = true
 
                     #{overflow=wrap}
                     i = i + 1: {
@@ -42,19 +44,36 @@ unxz-cmd = () {
                     }
                     continue
                 }
-                content []byte
-                r = fs.read-bytes(f)
-                r: {
-                    ok -> content = it
+                data []byte
+                rd-ok = false
+                data, rd-ok = read-whole(f)
+                ! rd-ok -> {
+                    eprint('unxz: ' - f - ': read failed')
 
-                    nil -> {
-                    }
+                    #{overflow=wrap}
+                    i = i + 1: {
+                        ok -> it
 
-                    err -> {
+                        -> _
                     }
+                    had-error = true
+                    continue
                 }
-                data = content
-                out []byte = xz.decompress(data)
+                out []byte
+                xz-ok = false
+                out, xz-ok = archive-safe-xz(data)
+                ! xz-ok -> {
+                    eprint('unxz: ' - f - ': not in xz format')
+
+                    #{overflow=wrap}
+                    i = i + 1: {
+                        ok -> it
+
+                        -> _
+                    }
+                    had-error = true
+                    continue
+                }
 
                 {
                     to-stdout -> {
@@ -73,8 +92,8 @@ unxz-cmd = () {
 
                         #{overflow=wrap}
                         f.ends-with('.xz') -> out-name = f.slice(0, f.len() - 3)
-                        fs.write-file(out-name, out)
-                        ! keep -> fs.remove(f)
+                        op-ok = finish-archive-op(f, out-name, out, keep)
+                        ! op-ok -> had-error = true
                     }
                 }
             }
@@ -93,5 +112,7 @@ unxz-cmd = () {
             eprint('unxz: no input files')
             exit(1)
         }
+
+        had-error -> exit(1)
     }
 }

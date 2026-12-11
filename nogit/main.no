@@ -183,13 +183,12 @@ tree-to-flat-unified = (git-dir str, tree-oid oid, prefix str) (paths str, hexoi
         entry-oid = object.tree-id-raw(raw, i)
         entry-hex = oid.oid-hex-str(entry-oid)
 
-        ; build full path
+        ; build full path first, then dispatch on mode: a combined cond block
+        ; would stop at the first matching arm and skip the mode branches.
         full-path = nm
-        {
-            prefix.len-bytes() > 0 -> {
-                full-path = prefix - '/' - nm
-            }
+        prefix.len-bytes() > 0 -> full-path = prefix - '/' - nm
 
+        {
             mode == 16384 -> {
 
                 ; subtree — recurse
@@ -250,22 +249,27 @@ checkout-tree-unified = (git-dir str, tree-oid oid, dest-dir str) (ok bool) {
             continue
         }
 
-        ; build full path
-        full-path = dest-dir
+        ; build full path first, then dispatch on mode: a combined cond block
+        ; would stop at the first matching arm (dest-dir checks) and skip the
+        ; subtree/blob branches entirely.
+        full-path = nm
+        dest-dir.len-bytes() > 0 -> {
+
+            #{overflow=wrap}
+            last = dest-dir.byte(dest-dir.len-bytes() - 1)
+
+            last == 47 -> full-path = dest-dir - nm
+            last != 47 -> full-path = dest-dir - '/' - nm
+        }
+
         {
-            dest-dir.len-bytes() > 0 -> {
-
-                #{overflow=wrap}
-                last = dest-dir[dest-dir.len-bytes() - 1]
-
-                last != 47 -> full-path = dest-dir - '/' - nm
-            }
-
-            dest-dir.len-bytes() == 0 -> full-path = nm
-
             mode == 16384 -> {
 
                 ; subtree — create directory and recurse
+                util.has-symlink-component(dest-dir, full-path) -> {
+                    print('error: refusing to checkout through symlink: ' - nm)
+                    return
+                }
                 util.mkdir-all(full-path)
                 sub-ok = checkout-tree-unified(git-dir, entry-oid, full-path)
                 ; X-4: a failed recursive checkout must fail this one too
@@ -281,10 +285,16 @@ checkout-tree-unified = (git-dir str, tree-oid oid, dest-dir str) (ok bool) {
                 b-kind, b-data, b-ok = read-object-unified(git-dir, entry-oid)
                 b-ok -> {
 
+                    ; never follow a pre-existing work-tree symlink: writing
+                    ; through it would land outside dest-dir
+                    util.has-symlink-component(dest-dir, full-path) -> {
+                        print('error: refusing to checkout through symlink: ' - nm)
+                        return
+                    }
                     ; ensure parent directory exists
                     slash = full-path.rindex('/')
                     slash >= 0 -> {
-                        parent = util.str-range(full-path, 0, slash)
+                        parent = util.str-range(full-path, 0, full-path.byte-index(slash))
                         util.mkdir-all(parent)
                     }
                     ; X-4: write failure aborts checkout (ok stays false)
@@ -326,13 +336,19 @@ log-packed = (git-dir str, oneline bool, max-count i64) {
 
         ; parse commit: tree, parent, author, message
         cur-hex = oid.oid-hex-str(cur)
-        idx i64 = d.index('\n\n')
-        hend = d.len()
-        idx >= 0 -> hend = idx
+        ; str.index returns a code-point offset, but the scan below is
+        ; byte-based (find-byte-str / str-range); convert once and keep -1.
+        idx-cp i64 = d.index('\n\n')
+        idx-b = -1
+        hend = d.len-bytes()
+        idx-cp >= 0 -> {
+            idx-b = d.byte-index(idx-cp)
+            hend = idx-b
+        }
         msg = ''
 
         #{overflow=wrap}
-        idx >= 0 -> msg = util.str-range(d, idx + 2, d.len())
+        idx-b >= 0 -> msg = util.str-range(d, idx-b + 2, d.len-bytes())
         parent-hex str = ''
         a-name str = ''
         a-email str = ''
@@ -345,10 +361,10 @@ log-packed = (git-dir str, oneline bool, max-count i64) {
             nl < 0 -> nl = hend
             line str = util.str-range(d, pos, nl)
             line.starts-with('parent ') -> {
-                parent-hex = util.str-range(line, 7, line.len())
+                parent-hex = util.str-range(line, 7, line.len-bytes())
             }
             line.starts-with('author ') -> {
-                ap str = util.str-range(line, 7, line.len())
+                ap str = util.str-range(line, 7, line.len-bytes())
                 a-name, a-email, a-time, a-tz = object.parse-person-fields(ap)
             }
 
@@ -521,7 +537,7 @@ cmd-add = (argc i64) {
             }
 
             path.starts-with('./') -> {
-                clean-path = util.str-range(path, 2, path.len())
+                clean-path = util.str-range(path, 2, path.len-bytes())
                 {
                     clean-path.len() == 0 -> {
 
@@ -1005,7 +1021,7 @@ cmd-status = (argc i64) {
     pos = 0
     i <- [0..count): {
         nl = util.find-byte-str(names, 10, pos)
-        end = names.len()
+        end = names.len-bytes()
         nl >= 0 -> end = nl
         nm = util.str-range(names, pos, end)
 
@@ -1386,9 +1402,9 @@ cmd-branch = (argc i64) {
     cur-branch, _det, cur-ok = refs.current-branch(git-dir)
     pos = 0
     !! {
-        pos >= names.len() -> break
+        pos >= names.len-bytes() -> break
         nl = util.find-byte-str(names, 10, pos)
-        end = names.len()
+        end = names.len-bytes()
         nl >= 0 -> end = nl
         nm = util.str-range(names, pos, end)
         is-cur = true
@@ -1500,7 +1516,7 @@ cmd-checkout = (argc i64) {
             pos = 0
             i2 <- [0..flat-count): {
                 nl = util.find-byte-str(flat-paths, 10, pos)
-                end = flat-paths.len()
+                end = flat-paths.len-bytes()
                 nl >= 0 -> end = nl
                 nm = util.str-range(flat-paths, pos, end)
                 same = util.str-eq(nm, req-file)
@@ -1527,10 +1543,17 @@ cmd-checkout = (argc i64) {
                                 full-path = work-tree - '/' - req-file
                             }
 
+                            ; never follow a pre-existing work-tree symlink
+                            work-tree.len() > 0 -> {
+                                util.has-symlink-component(work-tree, full-path) -> {
+                                    print('error: refusing to restore through symlink: ' - req-file)
+                                    return
+                                }
+                            }
                             ; ensure parent dir
                             slash = full-path.rindex('/')
                             slash >= 0 -> {
-                                parent = util.str-range(full-path, 0, slash)
+                                parent = util.str-range(full-path, 0, full-path.byte-index(slash))
                                 util.mkdir-all(parent)
                             }
                             ; X-4: surface write failure instead of silently
@@ -1783,9 +1806,9 @@ cmd-tag = (argc i64) {
     names, count = refs.list-tags(git-dir)
     pos = 0
     !! {
-        pos >= names.len() -> break
+        pos >= names.len-bytes() -> break
         nl = util.find-byte-str(names, 10, pos)
-        end = names.len()
+        end = names.len-bytes()
         nl >= 0 -> end = nl
         nm = util.str-range(names, pos, end)
         print(nm)
@@ -1843,7 +1866,7 @@ cmd-cat-file = (argc i64) {
         '-t' -> print(kind)
 
         '-s' -> {
-            sz = util.i64-to-str(data.len())
+            sz = util.i64-to-str(data.len-bytes())
             print(sz)
         }
 
@@ -1928,13 +1951,13 @@ cmd-hash-object = (argc i64) {
 ; returns out str: zero-padded octal
 octal-mode-str = (m i64) (out str) {
     out = ''
-    tmp []byte = with-cap(16)
-    m == 0 -> tmp.push(48)
+    ; Build digits by string concatenation: []byte push/index writes are
+    ; unreliable on some compiler revisions (len stays 0), which silently
+    ; produced all-zero modes.
+    m == 0 -> out = '0'
     m != 0 -> {
         !! {
-
-            #{overflow=wrap}
-            tmp.push(48 + (m % 8))
+            out = util.i64-to-str(m % 8) - out
 
             #{overflow=wrap}
             m = m / 8: {
@@ -1944,29 +1967,6 @@ octal-mode-str = (m i64) (out str) {
             }
             m == 0 -> break
         }
-    }
-    l = tmp.len()
-    ob []byte = with-cap-len(l, l)
-    j <- [0..l): {
-        bv = tmp[l - 1 - j]
-        v byte = 0
-        bv: {
-            ok -> v = it
-
-            -> _
-        }
-        ob[j] = v
-    }
-    tb0o = ob.slice(0, l).to-str()
-    tb0v = tb0o: {
-        ok -> it
-    
-        nil || err -> ''
-    }
-    out = tb0v: {
-        ok -> it
-
-        -> ''
     }
     out.len-bytes() < 6 -> {
 
@@ -1993,11 +1993,9 @@ ls-tree-recurse = (git-dir str, tree-oid oid, prefix str) {
         nm = object.tree-name-raw(raw, i)
         entry-oid = object.tree-id-raw(raw, i)
         full-path = nm
-        {
-            prefix.len-bytes() > 0 -> {
-                full-path = prefix - '/' - nm
-            }
+        prefix.len-bytes() > 0 -> full-path = prefix - '/' - nm
 
+        {
             mode == 16384 -> {
                 ls-tree-recurse(git-dir, entry-oid, full-path)
             }
@@ -2081,12 +2079,12 @@ cmd-ls-tree = (argc i64) {
             ; Parse tree oid directly from commit data instead of calling
             ; revwalk.commit-tree-oid to avoid cross-module variable issues
             sp-c = util.find-byte-str(data, 10, 0)
-            first-line-end = data.len()
+            first-line-end = data.len-bytes()
             sp-c >= 0 -> first-line-end = sp-c
             first-line = util.str-range(data, 0, first-line-end)
             {
                 first-line.starts-with('tree ') -> {
-                    tree-hex = util.str-range(first-line, 5, first-line.len())
+                    tree-hex = util.str-range(first-line, 5, first-line.len-bytes())
                     o oid
                     ref-ok bool = false
                     oid.oid-from-hex(tree-hex): {
@@ -2167,7 +2165,7 @@ cmd-ls-files = (argc i64) {
     pos = 0
     i <- [0..count): {
         nl = util.find-byte-str(names, 10, pos)
-        end = names.len()
+        end = names.len-bytes()
         nl >= 0 -> end = nl
         nm = util.str-range(names, pos, end)
         print(nm)
@@ -2339,7 +2337,7 @@ cmd-config = (argc i64) {
     section = util.str-range(key, 0, dot)
 
     #{overflow=wrap}
-    skey = util.str-range(key, dot + 1, key.len())
+    skey = util.str-range(key, dot + 1, key.len-bytes())
     {
         argc >= 3 -> {
             val-opt1 = os.arg(3)
@@ -2348,7 +2346,10 @@ cmd-config = (argc i64) {
 
                 -> ''
             }
-            config.config-set(git-dir, section, skey, val)
+            cs-ok = config.config-set(git-dir, section, skey, val)
+            {
+                ! cs-ok -> print('error: failed to write config')
+            }
         }
 
         -> {

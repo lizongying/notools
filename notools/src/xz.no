@@ -15,6 +15,7 @@ xz-cmd = () {
     keep = false
     fmt = 'xz'
     has-file = false
+    had-error = false
 
     i = 2
     (i < argc) {
@@ -58,6 +59,7 @@ xz-cmd = () {
 
                 ! fs.is-file(f) -> {
                     eprint('xz: ' - f - ': No such file')
+                    had-error = true
 
                     #{overflow=wrap}
                     i = i + 1: {
@@ -67,25 +69,47 @@ xz-cmd = () {
                     }
                     continue
                 }
-                content []byte
-                r = fs.read-bytes(f)
-                r: {
-                    ok -> content = it
+                data []byte
+                rd-ok = false
+                data, rd-ok = read-whole(f)
+                ! rd-ok -> {
+                    eprint('xz: ' - f - ': read failed')
 
-                    nil -> {
-                    }
+                    #{overflow=wrap}
+                    i = i + 1: {
+                        ok -> it
 
-                    err -> {
+                        -> _
                     }
+                    had-error = true
+                    continue
                 }
-                data = content
 
                 {
                     decompress -> {
 
-                        ; 根據格式選擇解壓函數
-                        out []byte = xz.decompress(data)
-                        fmt == 'lzma' -> out = xz.lzma-decompress(data)
+                        ; 根據格式選擇解壓函數；xz 格式必須先過 magic
+                        out []byte
+                        xz-ok = false
+                        fmt == 'lzma' -> {
+                            out = xz.lzma-decompress(data)
+                            xz-ok = true
+                        }
+                        fmt != 'lzma' -> {
+                            out, xz-ok = archive-safe-xz(data)
+                        }
+                        ! xz-ok -> {
+                            eprint('xz: ' - f - ': not in xz format')
+
+                            #{overflow=wrap}
+                            i = i + 1: {
+                                ok -> it
+
+                                -> _
+                            }
+                            had-error = true
+                            continue
+                        }
 
                         {
                             to-stdout -> {
@@ -107,8 +131,8 @@ xz-cmd = () {
 
                                 #{overflow=wrap}
                                 f.ends-with('.lzma') -> out-name = f.slice(0, f.len() - 5)
-                                fs.write-file(out-name, out)
-                                ! keep -> fs.remove(f)
+                                op-ok = finish-archive-op(f, out-name, out, keep)
+                                ! op-ok -> had-error = true
                             }
                         }
                     }
@@ -133,8 +157,8 @@ xz-cmd = () {
 
                                 #{overflow=wrap}
                                 out-name = f - ext
-                                fs.write-file(out-name, out)
-                                ! keep -> fs.remove(f)
+                                op-ok = finish-archive-op(f, out-name, out, keep)
+                                ! op-ok -> had-error = true
                             }
                         }
                     }
@@ -155,5 +179,7 @@ xz-cmd = () {
             eprint('xz: no input files')
             exit(1)
         }
+
+        had-error -> exit(1)
     }
 }

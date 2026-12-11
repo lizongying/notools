@@ -7,6 +7,7 @@ uncompress-cmd = () {
     argc = os.args().len()
     to-stdout = false
     has-file = false
+    had-error = false
 
     i = 2
     (i < argc) {
@@ -19,7 +20,9 @@ uncompress-cmd = () {
         {
             a == '-c' -> to-stdout = true
 
-            a == '-f' -> continue
+            ; NOTE: 不可 continue——會跳過迴圈底部 i 遞增造成無限循環。
+            a == '-f' -> {
+            }
 
             ! a.starts-with('-') -> {
                 has-file = true
@@ -27,6 +30,7 @@ uncompress-cmd = () {
 
                 ! fs.is-file(f) -> {
                     eprint('uncompress: ' - f - ': No such file')
+                    had-error = true
 
                     #{overflow=wrap}
                     i = i + 1: {
@@ -36,22 +40,26 @@ uncompress-cmd = () {
                     }
                     continue
                 }
-                content []byte
-                r = fs.read-bytes(f)
-                r: {
-                    ok -> content = it
+                data []byte
+                rd-ok = false
+                data, rd-ok = read-whole(f)
+                ! rd-ok -> {
+                    eprint('uncompress: ' - f - ': read failed')
 
-                    nil -> {
-                    }
+                    #{overflow=wrap}
+                    i = i + 1: {
+                        ok -> it
 
-                    err -> {
+                        -> _
                     }
+                    had-error = true
+                    continue
                 }
-                data = content
                 out = lzw-decompress(data)
 
                 out.len() == 0 -> {
                     eprint('uncompress: ' - f - ': not in compressed format')
+                    had-error = true
 
                     #{overflow=wrap}
                     i = i + 1: {
@@ -79,8 +87,8 @@ uncompress-cmd = () {
 
                         #{overflow=wrap}
                         f.ends-with('.Z') -> out-name = f.slice(0, f.len() - 2)
-                        fs.write-file(out-name, out)
-                        fs.remove(f)
+                        op-ok = finish-archive-op(f, out-name, out, false)
+                        ! op-ok -> had-error = true
                     }
                 }
             }
@@ -95,6 +103,8 @@ uncompress-cmd = () {
     }
 
     {
+        had-error -> exit(1)
+
         ! has-file -> {
             content []byte
             r = fs.read-stdin()

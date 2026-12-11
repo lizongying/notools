@@ -14,6 +14,7 @@
 # nouv/src/config
 # nouv/src/utils
 # nouv/src/markers
+# nouv/src/version.compare
 
 ; ═══════════════════════════════════════════════
 ; resolve-all — resolve all dependencies from config
@@ -494,8 +495,12 @@ version-satisfies = (ver str, spec str) (ok bool) {
 
 pick-version = (info str, ver-spec str) (ver ?str) {
     ver = nil
+    best = ''
 
-    ; extract version from info
+    ; 走完整份清單再挑「最高」的版本，而不是遇到第一個就回：
+    ;   - 無 spec：舊版取第一個（registry 清單順序不保證新→舊），可能裝到古董版；
+    ;   - 有 spec：舊版取第一個滿足約束的，而非語意上最高的滿足版。
+    ; 用 version.compare 做 semver 比較（-1/0/1）。
     lines = utils.split-str(info, '\n')
     n = lines.len()
     i = 0
@@ -515,24 +520,27 @@ pick-version = (info str, ver-spec str) (ver ?str) {
         {
             utils.starts-with-str(line, 'version=') -> {
                 candidate = utils.slice-str(line, 8, line.len-bytes())
-                ver = candidate
-                {
-                    ver-spec == '' -> {
-                        return
-                    }
 
-                    -> {
-                        vs-ok = version-satisfies(candidate, ver-spec)
-                        {
-                            vs-ok -> {
-                                return
-                            }
+                takes = false
+                ver-spec == '' -> takes = true
+                ver-spec != '' -> {
+                    vs-ok = version-satisfies(candidate, ver-spec)
+                    vs-ok -> takes = true
+                }
+                {
+                    takes -> {
+                        best == '' -> best = candidate
+                        best != '' -> {
+                            cmp = compare(candidate, best)
+                            cmp > 0 -> best = candidate
                         }
                     }
                 }
             }
         }
     }
+
+    best != '' -> ver = best
 }
 
 ; ═══════════════════════════════════════════════

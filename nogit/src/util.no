@@ -118,10 +118,48 @@ safe-entry-name = (name str) (valid bool) {
             dot: {
                 ok -> it == 46 -> ok-scan = false
 
-                -> ok-scan = false
+                -> _
             }
         }
         ok-scan -> valid = true
+    }
+}
+
+; is-symlink: true when p itself is a symbolic link. fs.is-file / fs.is-dir /
+; fs.open-dir all FOLLOW links, so every recursive delete or write that walks
+; a work tree must consult this first (G-2 / AGENTS.md §5.3).
+is-symlink = (p str) (link bool) {
+    link = false
+    r = fs.readlink(p)
+    r: {
+        ok -> link = true
+
+        -> _
+    }
+}
+
+; has-symlink-component: true when any path component at or below base-dir is
+; a symbolic link. Used to refuse writes/deletes that would escape base-dir by
+; following a pre-existing work-tree symlink.
+has-symlink-component = (base-dir str, full-path str) (found bool) {
+    found = false
+    base-len = base-dir.len-bytes()
+    full-len = full-path.len-bytes()
+    full-len > base-len -> {
+        rel = str-range(full-path, base-len + 1, full-len)
+        parts = rel.split('/')
+        cur = base-dir
+        i <- [0..parts.len()): {
+            part str = parts[i]: {
+                ok -> it
+
+                -> ''
+            }
+
+            #{overflow=wrap}
+            cur = cur - '/' - part
+            is-symlink(cur) -> found = true
+        }
     }
 }
 
@@ -194,6 +232,9 @@ mkdir-all = (p str) (ok bool) {
 ; and recursing into '..' walks the delete up out of the target directory.
 remove-tree = (p str) (ok bool) {
     ok = true
+    ; never follow a symlink: is-dir would recurse into its target and
+    ; delete outside p. Removing the link itself is the safe behaviour.
+    is-symlink(p) -> fs.remove(p)
     isf = fs.is-file(p)
     isd = fs.is-dir(p)
     ! isf && ! isd -> return
@@ -399,7 +440,7 @@ trim-newline = (s str) (out str) {
                     l > 0 -> {
 
                         #{overflow=wrap}
-                        out[l - 1] == 13 -> {
+                        out.byte(l - 1) == 13 -> {
 
                             #{overflow=wrap}
                             out = str-range(out, 0, l - 1)

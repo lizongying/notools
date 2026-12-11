@@ -10,6 +10,7 @@ gunzip = () {
     to-stdout = false
     keep = false
     has-file = false
+    had-error = false
 
     i = 2
     (i < argc) {
@@ -39,19 +40,36 @@ gunzip = () {
                     }
                     continue
                 }
-                content []byte
-                r = fs.read-bytes(f)
-                r: {
-                    ok -> content = it
+                data []byte
+                rd-ok = false
+                data, rd-ok = read-whole(f)
+                ! rd-ok -> {
+                    eprint('gunzip: ' - f - ': read failed')
 
-                    nil -> {
-                    }
+                    #{overflow=wrap}
+                    i = i + 1: {
+                        ok -> it
 
-                    err -> {
+                        -> _
                     }
+                    had-error = true
+                    continue
                 }
-                data = content
-                out []byte = gzip.decompress(data)
+                out []byte
+                gz-ok = false
+                out, gz-ok = archive-safe-gunzip(data)
+                ! gz-ok -> {
+                    eprint('gunzip: ' - f - ': not in gzip format')
+
+                    #{overflow=wrap}
+                    i = i + 1: {
+                        ok -> it
+
+                        -> _
+                    }
+                    had-error = true
+                    continue
+                }
 
                 {
                     to-stdout -> {
@@ -72,8 +90,8 @@ gunzip = () {
 
                         #{overflow=wrap}
                         f.ends-with('.gz') -> out-name = f.slice(0, f.len() - 3)
-                        fs.write-file(out-name, out)
-                        ! keep -> fs.remove(f)
+                        op-ok = finish-archive-op(f, out-name, out, keep)
+                        ! op-ok -> had-error = true
                     }
                 }
             }
@@ -92,5 +110,7 @@ gunzip = () {
             eprint('gunzip: no input files')
             exit(1)
         }
+
+        had-error -> exit(1)
     }
 }

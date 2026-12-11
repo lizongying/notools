@@ -97,6 +97,161 @@ get-build-system = (src-dir str) (requires str, backend str, ok bool) {
 }
 
 ; ═══════════════════════════════════════════════
+; Shell-quoting and backend validation
+; Values coming from package metadata (build requirements, pyproject paths,
+; backend names) must never be concatenated into a shell command unquoted:
+; a crafted requirement like "foo; rm -rf ~" would otherwise execute (AGENTS.md §5.3).
+; ═══════════════════════════════════════════════
+
+SQ = '\''
+
+BS = '\\'
+
+; shq — POSIX-shell single-quote a string (' -> '\'').
+shq = (s str) (out str) {
+    parts = utils.split-str(s, SQ)
+    n = parts.len()
+    out = ''
+    i <- [0..n): {
+        part = parts[i]: {
+            ok -> it
+
+            -> ''
+        }
+        {
+            i > 0 -> {
+                out = out - SQ - BS - SQ - SQ
+            }
+        }
+        out = out - part
+    }
+    out = SQ - out - SQ
+}
+
+; shq-req-list — quote every non-empty line of a newline-separated
+; requirement list, joined with single spaces.
+shq-req-list = (s str) (out str) {
+    out = ''
+    lines = utils.split-str(s, '\n')
+    n = lines.len()
+    i <- [0..n): {
+        line = lines[i]: {
+            ok -> it
+
+            -> ''
+        }
+        line = utils.trim-str(line)
+        {
+            line.len() > 0 -> {
+                {
+                    out.len() > 0 -> {
+                        out = out - ' '
+                    }
+                }
+                out = out - shq(line)
+            }
+        }
+    }
+}
+
+; sdist-valid-ident — Python identifier [A-Za-z_][A-Za-z0-9_]*
+sdist-valid-ident = (s str) (ok bool) {
+    ok = false
+    n = s.len()
+    n > 0 -> {
+        c0 = s.byte(0)
+        {
+            c0 >= 97 && c0 <= 122 || c0 >= 65 && c0 <= 90 || c0 == 95 -> {
+                ok = true
+            }
+        }
+        i = 1
+        (i < n) {
+            i < n -> {
+                {
+                    ! ok -> {
+
+                    }
+
+                    -> {
+                        c = s.byte(i)
+                        {
+                            c >= 97 && c <= 122 || c >= 65 && c <= 90 || c >= 48 && c <= 57 || c == 95 -> {
+
+                            }
+
+                            -> {
+                                ok = false
+                            }
+                        }
+                    }
+                }
+
+                #{overflow=wrap}
+                i = i + 1: {
+                    ok -> it
+
+                    -> _
+                }
+            }
+        }
+    }
+}
+
+; sdist-valid-dotted — dotted Python name (module or backend object path)
+sdist-valid-dotted = (s str) (ok bool) {
+    ok = false
+    parts = utils.split-str(s, '.')
+    k = parts.len()
+    k > 0 -> {
+        ok = true
+        i = 0
+        (i < k) {
+            i < k -> {
+                part = parts[i]: {
+                    ok -> it
+
+                    -> ''
+                }
+                {
+                    ! sdist-valid-ident(part) -> {
+                        ok = false
+                    }
+                }
+
+                #{overflow=wrap}
+                i = i + 1: {
+                    ok -> it
+
+                    -> _
+                }
+            }
+        }
+    }
+}
+
+; parse-backend — split "module:object" (object optional); both sides must
+; be dotted identifiers, otherwise the value is rejected before it ever
+; reaches generated Python source.
+parse-backend = (b str) (mod str, obj str, ok bool) {
+    mod = ''
+    obj = 'build_wheel'
+    ok = false
+    colon = utils.index-str(b, ':')
+    {
+        colon >= 0 -> {
+            mod = utils.trim-str(utils.slice-str(b, 0, colon))
+            obj = utils.trim-str(utils.slice-str(b, colon + 1, b.len-bytes()))
+        }
+
+        -> {
+            mod = utils.trim-str(b)
+        }
+    }
+    sdist-valid-dotted(mod) && sdist-valid-dotted(obj) -> ok = true
+}
+
+; ═══════════════════════════════════════════════
 ; prepare-build-env — prepare a build environment with build dependencies
 ; ═══════════════════════════════════════════════
 
@@ -129,7 +284,7 @@ prepare-build-env = (venv-path str, requires str) (ok bool) {
                 ! py-ok -> return
 
                 -> {
-                    inst-ok = utils.run-cmd('"' - py-bin - '" -m pip install ' - requires)
+                    inst-ok = utils.run-cmd('"' - py-bin - '" -m pip install ' - shq-req-list(requires))
                     ok = inst-ok
                 }
             }
@@ -166,15 +321,25 @@ build-with-backend = (src-dir str, backend str, venv-path str) (wheel-path ?str)
         }
     }
 
+    ; Validate the backend before it reaches generated Python source (AGENTS.md §5.3)
+    mod, obj, b-ok = parse-backend(backend)
+    {
+        ! b-ok -> {
+            print('error: invalid build backend: ' - backend)
+            return
+        }
+    }
+
     out-dir = src-dir - '/dist'
     p = path{
         p: out-dir
     }
     mk = p.make-dir()
 
-    ; call build backend via python -c
-    script = 'import sys; sys.path.insert(0, "' - src-dir - '"); from ' - backend - ' import build_wheel; print(build_wheel("' - out-dir - '"))'
-    code = run-cmd('"' - py-bin - '" -c "' - script - '"')
+    ; call build backend via python -c; paths travel as argv so neither the
+    ; shell nor the generated Python needs to interpret them
+    script = 'import sys; sys.path.insert(0, sys.argv[1]); from ' - mod - ' import ' - obj - '; print(' - obj - '(sys.argv[2]))'
+    code = run-cmd('"' - py-bin - '" -c ' - shq(script) - ' ' - shq(src-dir) - ' ' - shq(out-dir))
 
     {
         code != 0 -> {

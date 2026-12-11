@@ -83,10 +83,14 @@ do_build() {
   local p="$1"
   echo "--- building $p ---"
   (cd "$ROOT/$p" && "$NO" build 2>&1 | tail -15)
-  if [ -x "$ROOT/$p/dist/$p" ]; then
-    return 0
+  local rc=$?
+  # 编译失败时删除旧二进制，避免调用处因旧文件存在而误测上一版程序（假绿）。
+  if [ "$rc" -ne 0 ] || [ ! -x "$ROOT/$p/dist/$p" ]; then
+    echo "  FAIL: build failed for $p (no build exited $rc); removing stale binary"
+    rm -f "$ROOT/$p/dist/$p"
+    return 1
   fi
-  return 1
+  return 0
 }
 
 suite_header() {
@@ -441,7 +445,11 @@ if want nosync; then
     echo "  FAIL: binary missing: $BIN"; FAIL=$((FAIL+1))
   else
     VER="$(version_of nosync)"
+    mkdir -p "$ROOT/tmp"
     WORK="$(mktemp -d "$ROOT/tmp/nosync-smoke.XXXXXX")"
+    if [ -z "$WORK" ] || [ ! -d "$WORK" ]; then
+      echo "  FAIL: cannot create nosync smoke workspace under $ROOT/tmp"; FAIL=$((FAIL+1))
+    else
     SRC="$WORK/src"
     DST="$WORK/dst"
     mkdir -p "$SRC"
@@ -619,6 +627,7 @@ PY
       :
     else
       echo "  FAIL: clean nosync smoke workspace"; FAIL=$((FAIL+1))
+    fi
     fi
   fi
   suite_footer nosync

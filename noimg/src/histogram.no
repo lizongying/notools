@@ -5,7 +5,7 @@
 
 ; histogram.find: compute histogram of image
 ; img image: input image
-; returns hist []i64: 256-element histogram
+; returns hist []i64: 256-element histogram (full-width counts)
 
 # noimg/src/image.new
 # noimg/src/image.new-from-data
@@ -19,10 +19,14 @@
 # noimg/src/image.get-pixel
 # noimg/src/image.set-pixel
 
-find = (img image) (out str) {
-    out str = with-len(256)
+find = (img image) (out []i64) {
+    out []i64 = with-len(256)
     i <- [0..256): {
-        out = set-byte-at(out, i, 0)
+        out[i]: {
+            ok -> it = 0
+
+            -> _
+        }
     }
 
     #{overflow=wrap}
@@ -30,12 +34,22 @@ find = (img image) (out str) {
     i <- [0..n): {
         v = img.data[i]
 
-        d9v1 byte = out.byte(v): {
+        d9v1 i64 = out[v]: {
             ok -> it
 
             -> 0
         }
-        out = set-byte-at(out, v, d9v1 + 1)
+        #{overflow=wrap}
+        nv1 = d9v1 + 1: {
+            ok -> it
+
+            -> 0
+        }
+        out[v]: {
+            ok -> it = nv1
+
+            -> _
+        }
     }
 }
 
@@ -43,10 +57,14 @@ find = (img image) (out str) {
 ; img image: input image
 ; band i64: band index
 ; returns hist []i64: 256-element histogram
-find-band = (img image, band i64) (hist str) {
-    hist str = with-len(256)
+find-band = (img image, band i64) (hist []i64) {
+    hist []i64 = with-len(256)
     i <- [0..256): {
-        hist = set-byte-at(hist, i, 0)
+        hist[i]: {
+            ok -> it = 0
+
+            -> _
+        }
     }
 
     #{overflow=wrap}
@@ -56,51 +74,80 @@ find-band = (img image, band i64) (hist str) {
         #{overflow=wrap}
         v = img.data[i * img.bands + band]
 
-        d9v2 byte = hist.byte(v): {
+        d9v2 i64 = hist[v]: {
             ok -> it
 
             -> 0
         }
-        hist = set-byte-at(hist, v, d9v2 + 1)
+        #{overflow=wrap}
+        nv2 = d9v2 + 1: {
+            ok -> it
+
+            -> 0
+        }
+        hist[v]: {
+            ok -> it = nv2
+
+            -> _
+        }
     }
 }
 
 ; histogram.find-cumulative: compute cumulative histogram
 ; img image: input image
-; returns hist str: cumulative histogram (256 elements)
-find-cumulative = (img image) (hist str) {
-    hist = histogram.find(img)
+; returns hist []i64: cumulative histogram (256 elements)
+find-cumulative = (img image) (hist []i64) {
+    h = histogram.find(img)
 
-    ; Convert to cumulative
+    ; 與 cdf 同口徑：逐元素讀回計數再相加成累積值。
+    ; 計數器為 i64，大圖不會再像舊版單字節計數那樣溢出回繞。
+    acc []i64 = with-len(256)
+    b0 i64 = h[0]: {
+        ok -> it
+
+        -> 0
+    }
+    acc[0]: {
+        ok -> it = b0
+
+        -> _
+    }
     i <- [1..256): {
-        hv1 str = hist[i]: {
-            ok -> it.to-str()
-
-            -> ''
-        }
-        hv2 str = hist[i - 1]: {
-            ok -> it.to-str()
-
-            -> ''
-        }
-        hs str = hv1 + hv2: {
+        pa i64 = acc[i - 1]: {
             ok -> it
 
-            -> ''
+            -> 0
         }
-        hist = set-byte-at(hist, i, hs)
+
+        cu i64 = h[i]: {
+            ok -> it
+
+            -> 0
+        }
+        #{overflow=wrap}
+        nv3 = pa + cu: {
+            ok -> it
+
+            -> 0
+        }
+        acc[i]: {
+            ok -> it = nv3
+
+            -> _
+        }
     }
+    hist = acc
 }
 
 ; histogram.print: print histogram (text output)
-; hist str: histogram array
+; hist []i64: histogram array
 ; name str: label
-hist-print = (hist str, name str) {
+hist-print = (hist []i64, name str) {
     print('Histogram: {name}')
     max-val = 0
     i <- [0..256): {
-        hv = hist.byte(i): {
-            ok -> byte.to-i64(it)
+        hv i64 = hist[i]: {
+            ok -> it
 
             -> 0
         }
@@ -110,17 +157,17 @@ hist-print = (hist str, name str) {
         max-val == 0 -> max-val = 1
     }
     i <- [0..256): {
+        hv i64 = hist[i]: {
+            ok -> it
+
+            -> 0
+        }
 
         #{overflow=wrap}
-        bar-len = hist[i] * 60 / max-val
+        bar-len = hv * 60 / max-val
         bar = ''
         j <- [0..bar-len): {
             bar = bar - '#'
-        }
-        hv i64 = hist.byte(i): {
-            ok -> byte.to-i64(it)
-
-            -> 0
         }
         print('{i}: {hv} {bar}')
     }
@@ -214,9 +261,13 @@ equalize = (img image) (out image) {
     b <- [0..img.bands): {
 
         ; Compute histogram for this band
-        hist str = with-len(256)
+        hist []i64 = with-len(256)
         i <- [0..256): {
-            hist = set-byte-at(hist, i, 0)
+            hist[i]: {
+                ok -> it = 0
+
+                -> _
+            }
         }
 
         #{overflow=wrap}
@@ -226,47 +277,72 @@ equalize = (img image) (out image) {
             #{overflow=wrap}
             v = img.data[i * img.bands + b]
 
-            d9v3 byte = hist.byte(v): {
+            d9v3 i64 = hist[v]: {
                 ok -> it
 
                 -> 0
             }
-            hist = set-byte-at(hist, v, d9v3 + 1)
+            #{overflow=wrap}
+            nv4 = d9v3 + 1: {
+                ok -> it
+
+                -> 0
+            }
+            hist[v]: {
+                ok -> it = nv4
+
+                -> _
+            }
         }
 
         ; Compute CDF
-        cdf str = with-len(256)
+        cdf []i64 = with-len(256)
 
-        d9v4 byte = hist.byte(0): {
+        d9v4 i64 = hist[0]: {
             ok -> it
 
             -> 0
         }
-        cdf = set-byte-at(cdf, 0, d9v4)
+        cdf[0]: {
+            ok -> it = d9v4
+
+            -> _
+        }
         i <- [1..256): {
-            d9v5 byte = cdf.byte(i - 1): {
+            d9v5 i64 = cdf[i - 1]: {
                 ok -> it
 
                 -> 0
             }
 
-            d9v6 byte = hist.byte(i): {
+            d9v6 i64 = hist[i]: {
                 ok -> it
 
                 -> 0
             }
-            cdf = set-byte-at(cdf, i, d9v5 + d9v6)
+            #{overflow=wrap}
+            nv5 = d9v5 + d9v6: {
+                ok -> it
+
+                -> 0
+            }
+            cdf[i]: {
+                ok -> it = nv5
+
+                -> _
+            }
         }
 
         ; Find cdf min (first non-zero)
         cdf-min = 0
         i <- [0..256): {
-            cdf[i] > 0 -> {
-                cdf-min = cdf.byte(i): {
-                    ok -> byte.to-i64(it)
+            cv i64 = cdf[i]: {
+                ok -> it
 
-                    -> 0
-                }
+                -> 0
+            }
+            cv > 0 -> {
+                cdf-min = cv
                 break
             }
         }
@@ -285,7 +361,14 @@ equalize = (img image) (out image) {
 
             -> {
                 i <- [0..256): {
-                    val = (cdf[i] - cdf-min) * 255 / (total - cdf-min)
+                    cv i64 = cdf[i]: {
+                        ok -> it
+
+                        -> 0
+                    }
+
+                    #{overflow=wrap}
+                    val = (cv - cdf-min) * 255 / (total - cdf-min)
                     val > 255 -> val = 255
                     val < 0 -> val = 0
                     lut = set-byte-at(lut, i, val)
@@ -340,9 +423,19 @@ stretch = (img image, clip i64) (out image) {
     low = 0
     acc = 0
     i <- [0..256): {
+        hv i64 = hist[i]: {
+            ok -> it
+
+            -> 0
+        }
 
         #{overflow=wrap}
-        acc = acc + hist[i]
+        nv6 = acc + hv: {
+            ok -> it
+
+            -> 0
+        }
+        acc = nv6
         acc > clip-count -> {
             low = i
             break
@@ -353,9 +446,19 @@ stretch = (img image, clip i64) (out image) {
     high = 255
     acc = 0
     i <- (0..256): {
+        hv i64 = hist[255 - i]: {
+            ok -> it
+
+            -> 0
+        }
 
         #{overflow=wrap}
-        acc = acc + hist[255 - i]
+        nv7 = acc + hv: {
+            ok -> it
+
+            -> 0
+        }
+        acc = nv7
         acc > clip-count -> {
 
             #{overflow=wrap}
@@ -594,39 +697,57 @@ auto-contrast = (img image, clip-percent i64) (out image) {
 ; ── CDF (cumulative distribution function) ──
 
 ; histogram.cdf: compute CDF from histogram
-; hist str: 256-element histogram
-; returns cdf str: 256-element CDF (cumulative counts)
-cdf = (hist str) (cdf-str str) {
-    cdf-str str = with-len(256)
+; hist []i64: 256-element histogram
+; returns cdf []i64: 256-element CDF (cumulative counts)
+cdf = (hist []i64) (cdf-str []i64) {
+    cdf-str []i64 = with-len(256)
 
-    d9v7 byte = hist.byte(0): {
+    d9v7 i64 = hist[0]: {
         ok -> it
 
         -> 0
     }
-    cdf-str = set-byte-at(cdf-str, 0, d9v7)
+    cdf-str[0]: {
+        ok -> it = d9v7
+
+        -> _
+    }
     i <- [1..256): {
-        d9v8 byte = cdf-str.byte(i - 1): {
+        d9v8 i64 = cdf-str[i - 1]: {
             ok -> it
 
             -> 0
         }
 
-        d9v9 byte = hist.byte(i): {
+        d9v9 i64 = hist[i]: {
             ok -> it
 
             -> 0
         }
-        cdf-str = set-byte-at(cdf-str, i, d9v8 + d9v9)
+        #{overflow=wrap}
+        nv8 = d9v8 + d9v9: {
+            ok -> it
+
+            -> 0
+        }
+        cdf-str[i]: {
+            ok -> it = nv8
+
+            -> _
+        }
     }
 }
 
 ; histogram.cdf-normalize: normalize CDF to 0-255 range
-; cdf-str str: CDF array (256 elements)
+; cdf-str []i64: CDF array (256 elements)
 ; returns lut str: 256-element lookup table mapping to 0-255
-cdf-normalize = (cdf-str str) (lut str) {
+cdf-normalize = (cdf-str []i64) (lut str) {
     lut str = with-len(256)
-    total = cdf-str[255]
+    total i64 = cdf-str[255]: {
+        ok -> it
+
+        -> 0
+    }
     {
         total == 0 -> {
             i <- [0..256): {
@@ -637,22 +758,29 @@ cdf-normalize = (cdf-str str) (lut str) {
     }
     cdf-min = 0
     i <- [0..256): {
-        cdf-str[i] > 0 -> {
-            cdf-min = cdf-str.byte(i): {
-                ok -> byte.to-i64(it)
+        cv i64 = cdf-str[i]: {
+            ok -> it
 
-                -> 0
-            }
+            -> 0
+        }
+        cv > 0 -> {
+            cdf-min = cv
             break
         }
     }
 
+    #{overflow=wrap}
     denom = total - cdf-min
     denom == 0 -> denom = 1
     i <- [0..256): {
+        cv i64 = cdf-str[i]: {
+            ok -> it
+
+            -> 0
+        }
 
         #{overflow=wrap}
-        val = (cdf-str[i] - cdf-min) * 255 / denom
+        val = (cv - cdf-min) * 255 / denom
         val > 255 -> val = 255
         val < 0 -> val = 0
         lut = set-byte-at(lut, i, val)
@@ -674,7 +802,11 @@ entropy = (img image) (ent i64) {
     }
     ent = 0
     i <- [0..256): {
-        cnt = hist[i]
+        cnt i64 = hist[i]: {
+            ok -> it
+
+            -> 0
+        }
         cnt > 0 -> {
             p = cnt * 1000 / n
 
@@ -710,9 +842,13 @@ entropy = (img image) (ent i64) {
                 }
             }
 
-            ; ent -= p * log-val (in units of 1/1000 bits)
+            ; ent += p * log-val (in units of 1/1000 bits)
             #{overflow=wrap}
-            ent = ent + p * log-val
+            ent = ent + p * log-val: {
+                ok -> it
+
+                -> ent
+            }
         }
     }
 
@@ -748,9 +884,19 @@ percentile = (img image, pct i64) (val i64) {
     acc = 0
     val = 0
     i <- [0..256): {
+        hv i64 = hist[i]: {
+            ok -> it
+
+            -> 0
+        }
 
         #{overflow=wrap}
-        acc = acc + hist[i]
+        nv10 = acc + hv: {
+            ok -> it
+
+            -> 0
+        }
+        acc = nv10
         acc >= target -> {
             val = i
             return

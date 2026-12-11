@@ -373,6 +373,65 @@ test-delta-e2e = (case-root str) {
     e2e-check(STATS.matched-blocks == 10 && STATS.fallbacks == 0, 'delta did not fall back')
 }
 
+test-utf8-wrapped-delete = (case-root str) {
+    e2e-check(fs.mkdir(case-root, 448), 'create utf8 delete case root')
+    reset-options()
+    OPTS.src = case-root - '/数据'
+    OPTS.dst = case-root - '/目标'
+    OPTS.delete = true
+    e2e-check(fs.mkdir(OPTS.src, 448), 'create utf8 source root')
+    e2e-check(fs.mkdir(OPTS.src - '/子目录', 448), 'create utf8 source subdirectory')
+    e2e-check(write-file-platform(OPTS.src - '/子目录/文件.txt', 'new'.to-bytes()), 'write utf8 nested source file')
+    e2e-check(write-file-platform(OPTS.src - '/保留.txt', 'keep-new'.to-bytes()), 'write utf8 kept source file')
+    e2e-check(fs.mkdir(OPTS.dst, 448), 'create utf8 destination root')
+    e2e-check(fs.mkdir(OPTS.dst - '/数据', 448), 'create wrapped target subtree')
+    e2e-check(fs.mkdir(OPTS.dst - '/数据/子目录', 448), 'create wrapped target subdirectory')
+    e2e-check(write-file-platform(OPTS.dst - '/数据/子目录/文件.txt', 'old'.to-bytes()), 'write stale wrapped target file')
+    e2e-check(platform-set-time(OPTS.dst - '/数据/子目录/文件.txt', 1000000000), 'backdate wrapped target file mtime')
+    e2e-check(write-file-platform(OPTS.dst - '/数据/陈旧.txt', 'stale'.to-bytes()), 'write stale wrapped sibling')
+    e2e-check(write-file-platform(OPTS.dst - '/其他.txt', 'untouched'.to-bytes()), 'write entry outside wrapped subtree')
+    run-ok('delete inside utf8 wrapped subtree')
+    e2e-check(! fs.lstat(OPTS.dst - '/数据/陈旧.txt'), 'stale utf8 entry deleted')
+    e2e-check(same-content(OPTS.src - '/子目录/文件.txt', OPTS.dst - '/数据/子目录/文件.txt'), 'existing utf8 nested file updated instead of deleted')
+    e2e-check(same-content(OPTS.src - '/保留.txt', OPTS.dst - '/数据/保留.txt'), 'utf8 source file copied into wrapped subtree')
+    e2e-check(fs.lstat(OPTS.dst - '/其他.txt'), 'entry outside wrapped subtree retained')
+}
+
+test-utf8-overlap-reject = (case-root str) {
+    e2e-check(fs.mkdir(case-root, 448), 'create utf8 overlap case root')
+    e2e-check(fs.mkdir(case-root - '/数据', 448), 'create utf8 overlap source')
+    reset-options()
+    OPTS.src = case-root - '/数据'
+    OPTS.dst = case-root - '/数据/子'
+    code = run-sync(OPTS, [])
+    e2e-check(code == 1 && STATE.error-stage == 'preflight', 'utf8 nested destination rejected as overlap')
+    e2e-check(! fs.lstat(OPTS.dst), 'utf8 overlap rejection writes nothing')
+}
+
+test-utf8-exclude-prune = (case-root str) {
+    e2e-check(fs.mkdir(case-root, 448), 'create utf8 filter case root')
+    reset-options()
+    OPTS.src = case-root - '/src/'
+    OPTS.dst = case-root - '/dst'
+    OPTS.delete = true
+    e2e-check(fs.mkdir(OPTS.src, 448), 'create utf8 filter source')
+    e2e-check(fs.mkdir(OPTS.src - '/数据', 448), 'create excluded utf8 directory')
+    e2e-check(write-file-platform(OPTS.src - '/数据/内部.txt', 'hidden'.to-bytes()), 'write file under excluded utf8 directory')
+    e2e-check(write-file-platform(OPTS.src - '/可见.txt', 'shown'.to-bytes()), 'write included utf8 file')
+    e2e-check(fs.mkdir(OPTS.dst, 448), 'create utf8 filter destination root')
+    e2e-check(fs.mkdir(OPTS.dst - '/数据', 448), 'pre-create excluded utf8 directory in destination')
+    e2e-check(write-file-platform(OPTS.dst - '/数据/旧.txt', 'prune'.to-bytes()), 'write stale file under excluded utf8 directory')
+    e2e-check(write-file-platform(OPTS.dst - '/old.txt', 'stale'.to-bytes()), 'write stale destination sibling')
+    rule, valid = make-rule('数据/', false)
+    e2e-check(valid, 'create utf8 directory exclude rule')
+    code = run-sync(OPTS, [rule])
+    e2e-check(code == 0, 'sync with utf8 exclude rule')
+    e2e-check(! fs.lstat(OPTS.dst - '/数据/内部.txt'), 'excluded utf8 source subtree not copied')
+    e2e-check(fs.lstat(OPTS.dst - '/数据/旧.txt'), 'excluded utf8 destination entry is protected')
+    e2e-check(! fs.lstat(OPTS.dst - '/old.txt'), 'non-excluded stale destination entry pruned')
+    e2e-check(same-content(OPTS.src - '/可见.txt', OPTS.dst - '/可见.txt'), 'included utf8 file copied')
+}
+
 run-e2e-tests = () {
     ensure-e2e-tmp()
     root = 'tmp/nosync-e2e-' - os.get-pid().to-str()
@@ -387,6 +446,9 @@ run-e2e-tests = () {
     test-directory-metadata-order(root - '/directory-metadata')
     test-wrapped-delete-boundary(root - '/wrapped-delete')
     test-delta-e2e(root - '/delta')
+    test-utf8-wrapped-delete(root - '/utf8-delete')
+    test-utf8-overlap-reject(root - '/utf8-overlap')
+    test-utf8-exclude-prune(root - '/utf8-filter')
 }
 
 run-e2e-tests()

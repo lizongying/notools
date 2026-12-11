@@ -14,6 +14,7 @@ bzip2-cmd = () {
     decompress = false
     keep = false
     has-file = false
+    had-error = false
 
     i = 2
     (i < argc) {
@@ -39,6 +40,7 @@ bzip2-cmd = () {
 
                 ! fs.is-file(f) -> {
                     eprint('bzip2: ' - f - ': No such file')
+                    had-error = true
 
                     #{overflow=wrap}
                     i = i + 1: {
@@ -48,22 +50,39 @@ bzip2-cmd = () {
                     }
                     continue
                 }
-                content []byte
-                r = fs.read-bytes(f)
-                r: {
-                    ok -> content = it
+                data []byte
+                rd-ok = false
+                data, rd-ok = read-whole(f)
+                ! rd-ok -> {
+                    eprint('bzip2: ' - f - ': read failed')
 
-                    nil -> {
-                    }
+                    #{overflow=wrap}
+                    i = i + 1: {
+                        ok -> it
 
-                    err -> {
+                        -> _
                     }
+                    had-error = true
+                    continue
                 }
-                data = content
 
                 {
                     decompress -> {
-                        out []byte = bzip2.decompress(data)
+                        out []byte
+                        bz-ok = false
+                        out, bz-ok = archive-safe-bzip2(data)
+                        ! bz-ok -> {
+                            eprint('bzip2: ' - f - ': not in bzip2 format')
+
+                            #{overflow=wrap}
+                            i = i + 1: {
+                                ok -> it
+
+                                -> _
+                            }
+                            had-error = true
+                            continue
+                        }
                         {
                             to-stdout -> {
                                 tb0o = out.to-str()
@@ -81,8 +100,8 @@ bzip2-cmd = () {
 
                                 #{overflow=wrap}
                                 f.ends-with('.bz2') -> out-name = f.slice(0, f.len() - 4)
-                                fs.write-file(out-name, out)
-                                ! keep -> fs.remove(f)
+                                op-ok = finish-archive-op(f, out-name, out, keep)
+                                ! op-ok -> had-error = true
                             }
                         }
                     }
@@ -103,8 +122,8 @@ bzip2-cmd = () {
 
                             -> {
                                 out-name = f - '.bz2'
-                                fs.write-file(out-name, out)
-                                ! keep -> fs.remove(f)
+                                op-ok = finish-archive-op(f, out-name, out, keep)
+                                ! op-ok -> had-error = true
                             }
                         }
                     }
@@ -125,5 +144,7 @@ bzip2-cmd = () {
             eprint('bzip2: no input files')
             exit(1)
         }
+
+        had-error -> exit(1)
     }
 }

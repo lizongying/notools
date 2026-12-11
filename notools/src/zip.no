@@ -13,31 +13,49 @@ ZWSIZES []i64
 ZWOFFSETS []i64
 ZWCRCS []i64
 
-; byte-at: extract one byte (shifted) from an i64 as a plain i64 (option unwrapped)
-; 0.4.24: `>>`/`&` yield ?i64, so unwrap here before pushing into []byte.
-byte-at = (v i64, shift i64) (b i64) {
-    sv = v >> shift: {
-        ok -> it
+; div-mod: (v / d) % 256 as a plain i64 (option unwrapped), in its own frame.
+div-mod = (v i64, d i64) (r i64) {
+    r = 0
+    q = v / d
+    q: {
+        ok -> {
+            m = q % 256
+            m: {
+                ok -> r = it
 
-        -> 0
-    }
-    b = sv & 255: {
-        ok -> it
+                -> _
+            }
+        }
 
-        -> 0
+        -> _
     }
 }
 
+; byte-at: extract one byte (shifted) from an i64 as a plain i64.
+; 0.4.24 起 i64 的 `>>`/`&` 返回 ?i64，本编译器对同帧嵌套 ?i64 交接不稳：
+; 旧实现在此解包恒得 nil→0，导致中央目录 CRC/大小/偏移/条目数全零，
+; 生成的归档被系统 unzip 与自有 unzip 判为无效（探针 p1/p2 实证）。
+; 改用 `/` 与 `%`（实测返回 ok），除数为字面量以避免移位。
+byte-at = (v i64, shift i64) (b i64) {
+    d = 1
+    shift == 8 -> d = 256
+    shift == 16 -> d = 65536
+    shift == 24 -> d = 16777216
+    b = div-mod(v, d)
+}
+
 ; add-file: append a file's contents to the archive
-add-file = (name str, content str) {
+; name str: entry name; bs []byte: raw file bytes.
+; 必须按字节处理：str.len() 返回字符数而非字节数，含多字节 UTF-8 时
+; 旧实现会截断内容并算出非标准 CRC（探针 p4/p5 实证）。
+add-file = (name str, bs []byte) {
     ZWFILES.push(name.copy())
     ZWOFFSETS.push(ZWDATA.len())
-    n = content.len()
+    n = bs.len()
     ZWSIZES.push(n)
 
-    ; compute CRC-32
-    content-bytes = content
-    crc = crc-32.new(content-bytes, n)
+    ; compute CRC-32 over the exact bytes (IEEE 802.3)
+    crc = crc-32.new(bs, n)
     ZWCRCS.push(crc)
 
     ; local file header signature
@@ -50,9 +68,9 @@ add-file = (name str, content str) {
     ZWDATA.push(20)
     ZWDATA.push(0)
 
-    ; general purpose flags (0)
+    ; general purpose flags: bit 11 (0x0800) = UTF-8 filename
     ZWDATA.push(0)
-    ZWDATA.push(0)
+    ZWDATA.push(8)
 
     ; compression method (0=stored)
     ZWDATA.push(0)
@@ -84,8 +102,8 @@ add-file = (name str, content str) {
     ZWDATA.push(b2)
     ZWDATA.push(b3)
 
-    ; filename length
-    nl = name.len()
+    ; filename length (bytes, not chars)
+    nl = name.len-bytes()
     nl0 = nl & 255
     nl1 = (nl >> 8) & 255
     ZWDATA.push(nl0)
@@ -95,14 +113,26 @@ add-file = (name str, content str) {
     ZWDATA.push(0)
     ZWDATA.push(0)
 
-    ; filename bytes
+    ; filename bytes (UTF-8 byte-exact)
     i <- [0..nl): {
-        ZWDATA.push(name[i])
+        c0 = 0
+        name.byte(i): {
+            ok -> c0 = it
+
+            -> _
+        }
+        ZWDATA.push(c0)
     }
 
-    ; file content
+    ; file content (raw bytes)
     i <- [0..n): {
-        ZWDATA.push(content[i])
+        b = 0
+        bs[i]: {
+            ok -> b = it
+
+            -> _
+        }
+        ZWDATA.push(b)
     }
 }
 
@@ -120,7 +150,7 @@ finalize = () {
 
             -> _
         }
-        nl = fname.len()
+        nl = fname.len-bytes()
         sz = ZWSIZES[i]: {
             ok -> it
 
@@ -149,9 +179,9 @@ finalize = () {
         ZWDATA.push(20)
         ZWDATA.push(0)
 
-        ; flags (0) / method (0=stored)
+        ; flags: bit 11 (0x0800) = UTF-8 filename / method (0=stored)
         ZWDATA.push(0)
-        ZWDATA.push(0)
+        ZWDATA.push(8)
         ZWDATA.push(0)
         ZWDATA.push(0)
 
@@ -205,12 +235,13 @@ finalize = () {
         ZWDATA.push(byte-at(off, 16))
         ZWDATA.push(byte-at(off, 24))
 
-        ; filename bytes
+        ; filename bytes (UTF-8 byte-exact)
         j <- [0..nl): {
-            fj = fname[j]: {
-                ok -> it
+            fj = 0
+            fname.byte(j): {
+                ok -> fj = it
 
-                -> "0"
+                -> _
             }
             ZWDATA.push(fj)
         }
@@ -262,14 +293,22 @@ add-dir = (dir str) {
         name == '.' -> continue
         name == '..' -> continue
         full = dir - '/' - name
-        fs.is-dir(full) -> {
+        is-dir = fs.is-dir(full)
+        ; 符号链接防护：readlink 命中即不递归（P-5），避免自指链接成环。
+        lnk = fs.readlink(full)
+        lnk: {
+            ok -> is-dir = false
+
+            -> _
+        }
+        is-dir -> {
             add-dir(full)
         }
         fs.is-file(full) -> {
-            content = ''
-            r = fs.read-str(full)
+            b []byte
+            r = fs.read-bytes(full)
             r: {
-                ok -> content = it
+                ok -> b = it
 
                 nil -> {
                 }
@@ -277,7 +316,7 @@ add-dir = (dir str) {
                 err -> {
                 }
             }
-            add-file(full, content)
+            add-file(full, b)
         }
     }
 }
@@ -293,10 +332,10 @@ create = (filename str, files []str) {
             -> _
         }
         fs.is-file(path) -> {
-            content = ''
-            r = fs.read-str(path)
+            b []byte
+            r = fs.read-bytes(path)
             r: {
-                ok -> content = it
+                ok -> b = it
 
                 nil -> {
                 }
@@ -304,7 +343,7 @@ create = (filename str, files []str) {
                 err -> {
                 }
             }
-            add-file(path, content)
+            add-file(path, b)
         }
         fs.is-dir(path) -> {
             add-dir(path)
