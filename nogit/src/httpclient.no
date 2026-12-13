@@ -8,6 +8,13 @@ HTTP-CLIENT-BUF-SIZE = 16640
 HTTP-CLIENT-MAX-RESPONSE = 1048576
 HTTP-CLIENT-MAX-REDIRECT = 5
 
+; 单次 recv 的最长阻塞毫秒数（SO_RCVTIMEO）。
+; 没有它时，对端接了连接却中途不回包，`tls.read-record` 里的阻塞 recv 会永久
+; 卡住：nohub sync 在 CI 的「同步清单」步骤就是这样挂了 6 小时直到 job 超时
+; （2026-12-13 实测栈：read_record -> __recvfrom）。
+; 超时后 recv 返回 -1/EAGAIN，read-record 以 ct=-1 收尾，上层按 fetch failed 处理。
+HTTP-CLIENT-RECV-TIMEOUT-MS = 30000
+
 hc-arr-str = (a []str, i i64) (out str) {
     out = ''
     v = a[i]
@@ -324,6 +331,7 @@ hc-get-once = (url-str str, agent str, accept str) (status i64, body str, locati
             opt: {
                 ok -> {
                     c = it
+                    net.net-set-recv-timeout(c.fd, HTTP-CLIENT-RECV-TIMEOUT-MS)
                     w = c.send(req)
                     w: {
                         ok -> {
@@ -344,6 +352,7 @@ hc-get-once = (url-str str, agent str, accept str) (status i64, body str, locati
             opt: {
                 ok -> {
                     c = it
+                    net.net-set-recv-timeout(c.fd, HTTP-CLIENT-RECV-TIMEOUT-MS)
                     w = c.send(req)
                     w: {
                         ok -> {
@@ -370,6 +379,7 @@ hc-get-once = (url-str str, agent str, accept str) (status i64, body str, locati
                 err = 'fetch failed'
                 return
             }
+            net.net-set-recv-timeout(fd, HTTP-CLIENT-RECV-TIMEOUT-MS)
             absolute = u.to-str()
             proxy-req = 'GET ' - absolute - ' HTTP/1.1\r\n'
             proxy-req = proxy-req - 'Host: ' - hc-host-header(u) - '\r\n'
@@ -389,6 +399,7 @@ hc-get-once = (url-str str, agent str, accept str) (status i64, body str, locati
                 err = 'fetch failed'
                 return
             }
+            net.net-set-recv-timeout(fd, HTTP-CLIENT-RECV-TIMEOUT-MS)
             written = net.net-send(fd, req, req.len-bytes())
             written < 0 -> err = 'fetch failed'
             written >= 0 -> raw, read-ok = hc-read-net-response(fd)
