@@ -200,12 +200,22 @@ hc-read-enough = (raw str, header-end i64) (enough bool) {
 hc-read-tls-response = (c tls.conn) (raw str, ok bool) {
     raw = ''
     ok = true
+    ; ⚠️ std 的 `tls.read-record` 在 v0.4.53 改了签名：从「传缓冲区进去、
+    ; 拿 (ct, rlen) 出来」变成「只给 fd、拿 (buf, ct, rlen) 出来」。
+    ; 这里原本还写着老写法 `ct, rlen = tls.read-record(c.fd, rec)`，
+    ; 而 nogit 是以**预编 AST** 的形式被 nohub 消费的 —— AST 不做类型检查，
+    ; 于是编译器按新签名把返回值铺开，调用方却只接前两个：ct 拿到的是缓冲区指针、
+    ; rlen 拿到的是真正的 ct。指针永远 >= 0、也永远不等于 23，
+    ; 下面 `ct != TLS-CT-APP-DATA -> continue` 就成了死循环（对端已关闭后
+    ; 每轮 recv 立即返回 FIN，满 CPU 空转）—— 这就是 nohub sync 在 CI 里
+    ; 跑满 6 小时 / 15 分钟超时的真正原因。
+    ; 修法：按新签名接三个返回值；缓冲区由 read-record 自己给出。
     rec []byte = with-len(HTTP-CLIENT-BUF-SIZE)
     separator = '\r\n\r\n'
     !! {
         ct = 0
         rlen = 0
-        ct, rlen = tls.read-record(c.fd, rec)
+        rec, ct, rlen = tls.read-record(c.fd)
         ct < 0 -> break
         ct == tls.TLS-CT-ALERT -> break
         ct != tls.TLS-CT-APP-DATA -> continue
