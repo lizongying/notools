@@ -168,7 +168,7 @@ windows-supported = () (ok bool) {
 windows-push-wide = (bytes []byte, code i64) (out []byte, ok bool) {
     out = bytes
     code < 0 || code > 65535 -> return
-    add-index(out.len(), 2) > 65534 -> return
+    numeric.add-index(out.len(), 2) > 65534 -> return
     out.push(code & 255)
     out.push((code >> 8) & 255)
     ok = true
@@ -184,9 +184,9 @@ windows-wide-bytes = (path str) (bytes []byte, ok bool) {
             ! ok -> return
         }
         code > 65535 -> {
-            adjusted = sub-index(code, 65536)
-            high = add-index(55296, adjusted >> 10)
-            low = add-index(56320, adjusted & 1023)
+            adjusted = numeric.sub-index(code, 65536)
+            high = numeric.add-index(55296, adjusted >> 10)
+            low = numeric.add-index(56320, adjusted & 1023)
             bytes, ok = windows-push-wide(bytes, high)
             ! ok -> return
             bytes, ok = windows-push-wide(bytes, low)
@@ -205,7 +205,7 @@ windows-copy-wide = (path str, secondary bool) (ok bool, count i64) {
         ok -> {
             destination = WIN-WIDE-PTR
             secondary -> destination = WIN-WIDE-2-PTR
-            count = div-index(bytes.len(), 2)
+            count = numeric.div-index(bytes.len(), 2)
             _memcpy(destination, it, bytes.len())
             ok = true
         }
@@ -231,7 +231,7 @@ windows-wide-pointer-string = (pointer i64, count i64) (value str) {
     length < 0 -> length = -1
     written = _WideCharToMultiByte(65001, 0, pointer, length, WIN-UTF8-PTR, 131071, 0, 0)
     written <= 0 || written >= 131071 -> return
-    length >= 0 -> _memset(add-index(WIN-UTF8-PTR, written), 0, 1)
+    length >= 0 -> _memset(numeric.add-index(WIN-UTF8-PTR, written), 0, 1)
 
     ; strstr 的空 needle 返回原缓冲区指针；FFI 将其复制为 owned str，不产生 CRT 分配。
     copied = _strstr(WIN-UTF8-PTR, '')
@@ -267,25 +267,25 @@ windows-memory-byte = (pointer i64) (value i64) {
 
 windows-u16-memory = (pointer i64, index i64) (value i64) {
     value = -1
-    b0 = windows-memory-byte(add-index(pointer, index))
-    b1 = windows-memory-byte(add-index(pointer, add-index(index, 1)))
-    b0 >= 0 && b1 >= 0 -> value = add-index(b0, mul-index(b1, 256))
+    b0 = windows-memory-byte(numeric.add-index(pointer, index))
+    b1 = windows-memory-byte(numeric.add-index(pointer, numeric.add-index(index, 1)))
+    b0 >= 0 && b1 >= 0 -> value = numeric.add-index(b0, numeric.mul-index(b1, 256))
 }
 
 windows-u32-memory = (pointer i64, index i64) (value i64) {
     value = -1
-    b0 = windows-memory-byte(add-index(pointer, index))
-    b1 = windows-memory-byte(add-index(pointer, add-index(index, 1)))
-    b2 = windows-memory-byte(add-index(pointer, add-index(index, 2)))
-    b3 = windows-memory-byte(add-index(pointer, add-index(index, 3)))
-    b0 >= 0 && b1 >= 0 && b2 >= 0 && b3 >= 0 -> value = add-index(add-index(add-index(b0, mul-index(b1, 256)), mul-index(b2, 65536)), mul-index(b3, 16777216))
+    b0 = windows-memory-byte(numeric.add-index(pointer, index))
+    b1 = windows-memory-byte(numeric.add-index(pointer, numeric.add-index(index, 1)))
+    b2 = windows-memory-byte(numeric.add-index(pointer, numeric.add-index(index, 2)))
+    b3 = windows-memory-byte(numeric.add-index(pointer, numeric.add-index(index, 3)))
+    b0 >= 0 && b1 >= 0 && b2 >= 0 && b3 >= 0 -> value = numeric.add-index(numeric.add-index(numeric.add-index(b0, numeric.mul-index(b1, 256)), numeric.mul-index(b2, 65536)), numeric.mul-index(b3, 16777216))
 }
 
 windows-u64-memory = (pointer i64, index i64) (value i64) {
     value = -1
     low = windows-u32-memory(pointer, index)
-    high = windows-u32-memory(pointer, add-index(index, 4))
-    low >= 0 && high >= 0 -> value = add-index(low, mul-index(high, 4294967296))
+    high = windows-u32-memory(pointer, numeric.add-index(index, 4))
+    low >= 0 && high >= 0 -> value = numeric.add-index(low, numeric.mul-index(high, 4294967296))
 }
 
 windows-error = (stage str, path str) (message str) {
@@ -503,12 +503,12 @@ windows-stat = (path str) (info stat-info, ok bool) {
     time-ok = _GetFileTime(handle, 0, 0, WIN-TIME-PTR) != 0
     closed = windows-close(handle)
     ! time-ok || ! closed -> return
-    info.size = add-index(size-low, mul-index(size-high, 4294967296))
+    info.size = numeric.add-index(size-low, numeric.mul-index(size-high, 4294967296))
     write-time = windows-u64-memory(WIN-TIME-PTR, 0)
     write-time < 0 -> return
     seconds = write-time / 10000000
     seconds: {
-        ok -> info.mtime = sub-index(it, 11644473600)
+        ok -> info.mtime = numeric.sub-index(it, 11644473600)
 
         -> return
     }
@@ -535,7 +535,7 @@ windows-list-dir = (path str) (names []str, ok bool) {
     ; 原样返回。原来写成 (cond){} 是 while，因此这里曾无限循环。
     pattern-chars = pattern.len()
     pattern-chars > 3 && pattern.ends-with('\\') -> {
-        pattern = pattern.slice(0, sub-index(pattern-chars, 1))
+        pattern = pattern.slice(0, numeric.sub-index(pattern-chars, 1))
     }
     pattern = pattern - '\\' - '*'
     ! windows-load-wide(pattern) -> return
@@ -545,7 +545,7 @@ windows-list-dir = (path str) (names []str, ok bool) {
     ; 使用有界 for 而非 !! + continue：continue 在嵌套条件块中会跳过
     ; FindNextFileW 之后的边界判断，在 Unicode 目录下表现为无限循环。
     i <- [0..1024): {
-        name = windows-wide-pointer-string(add-index(WIN-FILE-DATA-PTR, 44), -1)
+        name = windows-wide-pointer-string(numeric.add-index(WIN-FILE-DATA-PTR, 44), -1)
         name == '' -> {
             failed = true
             break
@@ -633,9 +633,9 @@ windows-read-link = (path str) (target str, directory bool, ok bool) {
         length = substitute-length
     }
     length <= 0 || length & 1 != 0 -> return
-    add-index(add-index(20, offset), length) > returned -> return
-    path-pointer = add-index(add-index(WIN-REPARSE-PTR, 20), offset)
-    target = windows-wide-pointer-string(path-pointer, div-index(length, 2))
+    numeric.add-index(numeric.add-index(20, offset), length) > returned -> return
+    path-pointer = numeric.add-index(numeric.add-index(WIN-REPARSE-PTR, 20), offset)
+    target = windows-wide-pointer-string(path-pointer, numeric.div-index(length, 2))
     target != '' -> {
         STATE.scratch-link-target = target
         ok = true
@@ -648,7 +648,7 @@ windows-create-link = (target str, path str, directory bool) (ok bool) {
     ! windows-load-wide(extended) -> return
     ! windows-load-wide-2(target) -> return
     flags = 2
-    directory -> flags = add-index(flags, 1)
+    directory -> flags = numeric.add-index(flags, 1)
     ok = _CreateSymbolicLinkW(WIN-WIDE-PTR, WIN-WIDE-2-PTR, flags) != 0
 }
 
@@ -703,7 +703,7 @@ windows-set-time = (path str, mtime i64) (ok bool) {
     ! windows-load-wide(extended) -> return
     handle = _CreateFileW(WIN-WIDE-PTR, 256, 7, 0, 3, 35651584, 0)
     handle == -1 -> return
-    ticks = add-index(mul-index(mtime, 10000000), 116444736000000000)
+    ticks = numeric.add-index(numeric.mul-index(mtime, 10000000), 116444736000000000)
     low = ticks & 4294967295
     high = ticks >> 32
     ; FILETIME 必须是 low 32 位在前、high 32 位在后；不能用同一个循环
@@ -752,7 +752,7 @@ windows-path-hash = (path str) (hash i64) {
     ! windows-ensure-buffers() -> return
     loaded, length = windows-copy-wide(path, false)
     ! loaded -> return
-    count = sub-index(length, 1)
+    count = numeric.sub-index(length, 1)
     count <= 0 || count > 32767 -> return
     folded = _LCMapStringEx(0, 256, WIN-WIDE-PTR, count, WIN-FOLD-PTR, 131071, 0, 0, 0)
     folded <= 0 || folded > 131071 -> return
@@ -804,7 +804,7 @@ windows-create-temp = (directory str) (path str, fd i64, ok bool) {
     process = _GetCurrentProcessId()
     attempt = 0
     !! {
-        WIN-TEMP-COUNTER = add-index(WIN-TEMP-COUNTER, 1)
+        WIN-TEMP-COUNTER = numeric.add-index(WIN-TEMP-COUNTER, 1)
         separator = '\\'
         candidate = extended - separator - '.nosync-' - process.to-str() - '-' - WIN-TEMP-COUNTER.to-str() - '.tmp'
         ! windows-load-wide(candidate) -> return
@@ -818,7 +818,7 @@ windows-create-temp = (directory str) (path str, fd i64, ok bool) {
         }
         error = _GetLastError()
         error != 80 && error != 183 -> return
-        attempt = add-index(attempt, 1)
+        attempt = numeric.add-index(attempt, 1)
         attempt >= 1024 -> return
     }
 }

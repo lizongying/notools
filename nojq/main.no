@@ -49,7 +49,7 @@ cli-opts {
 ; strings still prints JSON).
 render-value = (x i64, o cli-opts) (s str) {
     pretty = ! o.compact
-    israw = o.raw && jv-is-string(x)
+    israw = o.raw && value.jv-is-string(x)
     israw -> s = jv-str-val(x)
     ! israw -> s = jv-dump-string(x, pretty, o.ascii, o.sort, o.tab, o.indent)
 }
@@ -172,12 +172,12 @@ fs-fail-reason = (path str) (h str) {
 ; for a string carrier, the "(not a string): <json>" annotation otherwise.
 err-carrier-text = (e i64) (s str) {
     s = ''
-    jv-is-string(e) -> s = jv-str-val(e)
-    ! jv-is-string(e) -> s = '(not a string): ' - jv-dump-string(e, false, false, false, false, 0)
+    value.jv-is-string(e) -> s = jv-str-val(e)
+    ! value.jv-is-string(e) -> s = '(not a string): ' - jv-dump-string(e, false, false, false, false, 0)
 }
 
 is-string-carrier = (e i64) (yes bool) {
-    yes = jv-is-string(e)
+    yes = value.jv-is-string(e)
 }
 
 ; parse-int: optionally-signed decimal digits of s into n; ok false if no
@@ -309,8 +309,8 @@ opt-help-hint = () {
 }
 
 ; ── top-level driver ──────────────────────────
-jv-reset-pool()
-jq-clear-named()
+value.jv-reset-pool()
+eval.jq-clear-named()
 
 argc i64 = os.args().len()
 o cli-opts
@@ -420,7 +420,7 @@ i <- [1..argc): {
 
                         -> ''
                     }
-                    jq-set-named(nm, jv-string(ival))
+                    eval.jq-set-named(nm, value.jv-string(ival))
                     skip-to = karg + 1: {
                         ok -> it
 
@@ -447,10 +447,10 @@ i <- [1..argc): {
 
                         -> ''
                     }
-                    r = jv-parse(ival)
+                    r = parse.jv-parse(ival)
                     r: {
                         ok -> {
-                            jq-set-named(nm, it)
+                            eval.jq-set-named(nm, it)
                             skip-to = karg + 1: {
                                 ok -> it
 
@@ -499,17 +499,17 @@ i <- [1..argc): {
                         slines []i64 = with-len(0)
                         pe str = jq-parse-stream-into(fcontent, svals, slines)
                         pe.empty() -> {
-                            arr i64 = jv-array()
+                            arr i64 = value.jv-array()
                             q <- [0..svals.len()): {
                                 e i64 = svals[q]: {
                                     ok -> it
 
                                     -> 0
                                 }
-                                aok bool = jv-arr-push(arr, e)
+                                aok bool = value.jv-arr-push(arr, e)
                                 _ = aok
                             }
-                            jq-set-named(nm, arr)
+                            eval.jq-set-named(nm, arr)
                             skip-to = karg + 1: {
                                 ok -> it
 
@@ -550,7 +550,7 @@ i <- [1..argc): {
                     rc2err str = ''
                     rc2content, rc2err = read-source(fp)
                     rc2err.empty() -> {
-                        jq-set-named(nm, jv-string(rc2content))
+                        eval.jq-set-named(nm, value.jv-string(rc2content))
                         skip-to = karg + 1: {
                             ok -> it
 
@@ -648,17 +648,17 @@ bad -> os.exit(2)
 
 ; build $ARGS (jq always defines it): {positional:[...], named:{...}} with
 ; named entries in first-binding order (--arg a 1 --arg a 2 => "1").
-pos-arr i64 = jv-array()
+pos-arr i64 = value.jv-array()
 m <- [0..posargs.len()): {
     ps str = posargs[m]: {
         ok -> it
 
         -> ''
     }
-    pv i64 = jv-string(ps)
+    pv i64 = value.jv-string(ps)
     mode2 i64 = o.args-mode
     mode2 == 2 -> {
-        rr = jv-parse(ps)
+        rr = parse.jv-parse(ps)
         rr: {
             ok -> pv = it
 
@@ -675,19 +675,19 @@ m <- [0..posargs.len()): {
             }
         }
     }
-    _ = jv-arr-push(pos-arr, pv)
+    _ = value.jv-arr-push(pos-arr, pv)
 }
-named-obj i64 = jv-object()
-nc i64 = jq-named-count()
+named-obj i64 = value.jv-object()
+nc i64 = eval.jq-named-count()
 t <- [0..nc): {
-    key str = jq-named-key(t)
-    val i64 = jq-named-val(t)
-    jv-obj-insert(named-obj, key, val)
+    key str = eval.jq-named-key(t)
+    val i64 = eval.jq-named-val(t)
+    value.jv-obj-insert(named-obj, key, val)
 }
-args-obj i64 = jv-object()
-jv-obj-insert(args-obj, 'positional', pos-arr)
-jv-obj-insert(args-obj, 'named', named-obj)
-jq-set-named('ARGS', args-obj)
+args-obj i64 = value.jv-object()
+value.jv-obj-insert(args-obj, 'positional', pos-arr)
+value.jv-obj-insert(args-obj, 'named', named-obj)
+eval.jq-set-named('ARGS', args-obj)
 
 ; compile-time variable resolution needs the named table as the allow list.
 ; ENV stays a deferred builtin (no env enumeration API in this toolchain):
@@ -697,7 +697,7 @@ allow []str = with-len(0)
 allow.push('ENV')
 allow.push('ARGS')
 u <- [0..nc): {
-    ak str = jq-named-key(u)
+    ak str = eval.jq-named-key(u)
     allow.push(ak)
 }
 
@@ -709,8 +709,8 @@ have-filter && filter.empty() -> {
 }
 
 ; validate the program once; a compile error exits 3 before touching input.
-_, pcerr = jq-parse-program(filter)
-uses-input bool = jq-program-uses-input()
+_, pcerr = parser.jq-parse-program(filter)
+uses-input bool = parser.jq-program-uses-input()
 ! pcerr.empty() -> {
     io.errln('jq: error: ' - pcerr)
     io.errln('jq: 1 compile error')
@@ -723,7 +723,7 @@ uses-input bool = jq-program-uses-input()
 unames []str = with-len(0)
 ulns []i64 = with-len(0)
 ucs []i64 = with-len(0)
-jq-undef-var-into(allow, unames, ulns, ucs)
+parser.jq-undef-var-into(allow, unames, ulns, ucs)
 unames.len() > 0 -> {
     flines []str = split-lines(filter)
     q <- [0..unames.len()): {
@@ -798,7 +798,7 @@ farity []i64 = with-len(0)
 flns []i64 = with-len(0)
 fcs []i64 = with-len(0)
 flines2 = split-lines(filter)
-jq-undef-func-into(fnames, farity, flns, fcs)
+parser.jq-undef-func-into(fnames, farity, flns, fcs)
 fnames.len() > 0 -> {
     q <- [0..fnames.len()): {
         nm str = fnames[q]: {
@@ -879,7 +879,7 @@ eof-name = '<stdin>'
 eof-nl = 0
 
 o.null-input -> {
-    vals.push(jv-null())
+    vals.push(value.jv-null())
     srcs.push('<unknown>')
     lns.push(0)
 }
@@ -908,7 +908,7 @@ o.null-input -> {
             os.exit(2)
         }
         o.raw-input && o.slurp -> {
-            vals.push(jv-string(content))
+            vals.push(value.jv-string(content))
             srcs.push(name)
             lns.push(0)
         }
@@ -920,7 +920,7 @@ o.null-input -> {
 
                     -> ''
                 }
-                sv i64 = jv-string(line)
+                sv i64 = value.jv-string(line)
                 vals.push(sv)
                 srcs.push(name)
                 lns.push(k)
@@ -944,14 +944,14 @@ o.null-input -> {
         ; everything after it into one array (jq -n -s 'input' -> [1,2]).
         keep i64 = 0
         o.null-input -> keep = 1
-        arr i64 = jv-array()
+        arr i64 = value.jv-array()
         k <- [keep..vals.len()): {
             e i64 = vals[k]: {
                 ok -> it
 
                 -> 0
             }
-            aok bool = jv-arr-push(arr, e)
+            aok bool = value.jv-arr-push(arr, e)
             _ = aok
         }
         lastline i64 = 0
@@ -969,7 +969,7 @@ o.null-input -> {
         }
         vals = with-len(keep + 1)
         q <- [0..keep): {
-            vals[q] = jv-null()
+            vals[q] = value.jv-null()
         }
         vals[keep] = arr
         srcs = with-len(keep + 1)
@@ -989,14 +989,14 @@ o.null-input -> {
 ; input/inputs inside evaluation pop from the same queue the main loop walks
 ; below; the loop re-reads the cursor each iteration so consumed values are
 ; skipped (jq semantics: a value eaten by input is never run as `.`).
-jq-inputs-reset()
+eval.jq-inputs-reset()
 k2 <- [0..vals.len()): {
     v2 i64 = vals[k2]: {
         ok -> it
 
         -> 0
     }
-    jq-inputs-append(v2)
+    eval.jq-inputs-append(v2)
 }
 
 ; ── run + emit ────────────────────────────────
@@ -1012,23 +1012,23 @@ got-output = false
 ; advance the shared cursor, so values they consumed are skipped as `.` here.
 ; Cursor state is mirrored in locals around the while guard (function calls
 ; in the condition compile to fragile MIR).
-cap i64 = jq-inputs-len()
+cap i64 = eval.jq-inputs-len()
 
 ; under -n only the null runs as `.`; queued source values exist solely for
 ; input/inputs to consume (jq -n 'input' on 1,2,3 prints 1, never re-runs).
 o.null-input -> cap = 1
-cp i64 = jq-inputs-pos()
+cp i64 = eval.jq-inputs-pos()
 (cp < cap) {
     vi i64 = cp
-    inp i64 = jq-inputs-get(vi)
+    inp i64 = eval.jq-inputs-get(vi)
     cp = cp + 1: {
         ok -> it
 
         -> _
     } #{overflow=wrap}
-    jq-inputs-setpos(cp)
-    outs, threw, errv, _ = jq-run(filter, inp)
-    cp = jq-inputs-pos()
+    eval.jq-inputs-setpos(cp)
+    outs, threw, errv, _ = eval.jq-run(filter, inp)
+    cp = eval.jq-inputs-pos()
     rc = 0
     oi <- [0..outs.len()): {
         ov i64 = outs[oi]: {
@@ -1071,7 +1071,7 @@ parse-err.empty() -> {
     o.exit-status && rc == 0 -> {
         ! got-output -> rc = 4
         got-output -> {
-            lk i64 = jv-kind(last)
+            lk i64 = value.jv-kind(last)
             lk == 0 || lk == 1 -> rc = 1
         }
     }

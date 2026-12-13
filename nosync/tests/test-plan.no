@@ -15,9 +15,9 @@ plan-check = (condition bool, name str) {
 }
 
 ensure-plan-tmp = () {
-    info, exists = platform-stat('tmp')
+    info, exists = platform.platform-stat('tmp')
     exists && info.kind == KIND-DIR -> return
-    created = platform-mkdir('tmp', 448)
+    created = platform.platform-mkdir('tmp', 448)
     plan-check(created, 'create test tmp directory')
 }
 
@@ -29,38 +29,38 @@ test-preflight-boundaries = () {
     plan-check(fs.mkdir(root - '/ab', 448), 'create component prefix destination')
     plan-check(path-within('a', 'ab') == false, 'component boundary does not use bare prefix')
 
-    reset-state()
+    model.reset-state()
     opts options = {}
     opts.src = root - '/a'
     opts.dst = root - '/ab'
     opts.recursive = true
-    ok = preflight(opts)
+    ok = manifest.preflight(opts)
     plan-check(ok, 'sibling paths sharing a name prefix are disjoint')
 
     plan-check(fs.symlink(root - '/ab', root - '/destination-link'), 'create destination root link')
-    reset-state()
+    model.reset-state()
     opts.dst = root - '/destination-link'
-    ok = preflight(opts)
+    ok = manifest.preflight(opts)
     plan-check(! ok && STATE.error-message.compare('destination root must not be a symbolic link') == 0, 'destination root link rejected')
     plan-check(fs.remove(root - '/destination-link'), 'remove destination root link')
 
-    plan-check(write-file-platform(root - '/a/item', 'source'.to-bytes()), 'create conflicting source file')
+    plan-check(file-io.write-file-platform(root - '/a/item', 'source'.to-bytes()), 'create conflicting source file')
     plan-check(fs.mkdir(root - '/ab/item', 448), 'create conflicting target directory')
-    reset-state()
+    model.reset-state()
     opts.src = root - '/a/'
     opts.dst = root - '/ab'
     opts.memory-limit = 1048576
-    code = run-sync(opts, [])
+    code = sync.run-sync(opts, [])
     plan-check(code == 1 && STATE.error-stage == 'preflight', 'file source and target directory conflict rejected')
     plan-check(fs.lstat(root - '/ab/item'), 'type conflict leaves target directory intact')
 
     plan-check(fs.remove(root - '/a/item'), 'remove conflicting source file')
     plan-check(fs.rmdir(root - '/ab/item'), 'remove conflicting target directory')
-    plan-check(write-file-platform(root - '/destination-file', 'target'.to-bytes()), 'create conflicting destination file')
-    reset-state()
+    plan-check(file-io.write-file-platform(root - '/destination-file', 'target'.to-bytes()), 'create conflicting destination file')
+    model.reset-state()
     opts.src = root - '/a'
     opts.dst = root - '/destination-file'
-    ok = preflight(opts)
+    ok = manifest.preflight(opts)
     plan-check(! ok, 'directory source and file destination rejected')
 
     plan-check(fs.remove(root - '/destination-file'), 'remove conflicting destination file')
@@ -76,15 +76,15 @@ test-memory-before-writes = () {
     plan-check(fs.mkdir(root - '/src', 448), 'create memory source')
     i <- [0..6000): {
         name = 'file-' - i.to-str()
-        plan-check(write-file-platform(root - '/src/' - name, 'x'.to-bytes()), 'create memory budget input')
+        plan-check(file-io.write-file-platform(root - '/src/' - name, 'x'.to-bytes()), 'create memory budget input')
     }
-    reset-state()
+    model.reset-state()
     opts options = {}
     opts.src = root - '/src'
     opts.dst = root - '/dst'
     opts.recursive = true
     opts.memory-limit = 1048576
-    code = run-sync(opts, [])
+    code = sync.run-sync(opts, [])
     plan-check(code == 1 && STATE.error-stage == 'preflight', 'manifest budget fails before execution')
     plan-check(! fs.lstat(opts.dst), 'manifest budget failure creates no destination')
 }
@@ -108,14 +108,14 @@ run-plan-tests = () {
     fs.rmdir(opts.dst)
     plan-check(fs.mkdir(opts.src, 448), 'create source root')
     plan-check(fs.mkdir(opts.src - '/sub', 448), 'create source directory')
-    plan-check(write-file-platform(opts.src - '/a.txt', 'alpha'.to-bytes()), 'create source file')
-    plan-check(write-file-platform(opts.src - '/sub/b.txt', 'beta'.to-bytes()), 'create nested source file')
+    plan-check(file-io.write-file-platform(opts.src - '/a.txt', 'alpha'.to-bytes()), 'create source file')
+    plan-check(file-io.write-file-platform(opts.src - '/sub/b.txt', 'beta'.to-bytes()), 'create nested source file')
     plan-check(fs.symlink('a.txt', opts.src - '/link'), 'create source link')
 
-    reset-state()
-    ok = preflight(opts)
+    model.reset-state()
+    ok = manifest.preflight(opts)
     plan-check(ok, 'preflight accepts disjoint roots')
-    ok = collect-manifests(opts, [])
+    ok = manifest.collect-manifests(opts, [])
     ! ok -> eprint('collect: ' - STATE.error-stage - ' ' - STATE.error-path - ' ' - STATE.error-message)
     plan-check(ok, 'collect source and missing destination manifests')
     STATE.src-entries[0]: {
@@ -125,20 +125,20 @@ run-plan-tests = () {
         -> {
         }
     }
-    ok = build-plan(opts)
+    ok = plan.build-plan(opts)
     plan-check(ok, 'build initial action plan')
     plan-check(STATE.actions.len() == 7, 'initial plan action count')
 
-    reset-state()
+    model.reset-state()
     opts.src = 'tmp/nosync-plan-src'
     opts.dst = 'tmp/nosync-plan-src/child'
-    ok = preflight(opts)
+    ok = manifest.preflight(opts)
     plan-check(! ok && STATE.error-stage == 'preflight', 'nested destination rejected before writes')
 
-    reset-state()
+    model.reset-state()
     opts.src = 'tmp/nosync-plan-src'
     opts.dst = 'tmp/nosync-plan-src'
-    ok = preflight(opts)
+    ok = manifest.preflight(opts)
     plan-check(! ok, 'identical roots rejected')
 
     test-preflight-boundaries()

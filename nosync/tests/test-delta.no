@@ -13,19 +13,19 @@ delta-check = (condition bool, name str) {
 }
 
 ensure-delta-tmp = () {
-    info, exists = platform-stat('tmp')
+    info, exists = platform.platform-stat('tmp')
     exists && info.kind == KIND-DIR -> return
-    created = platform-mkdir('tmp', 448)
+    created = platform.platform-mkdir('tmp', 448)
     delta-check(created, 'create test tmp directory')
 }
 
 make-block = (block i64, seed i64) (data []byte) {
     data = with-len(4096)
     i <- [0..data.len()): {
-        value = add-index(mul-index(block, 29), mul-index(i, 37))
-        value = add-index(value, seed)
+        value = numeric.add-index(numeric.mul-index(block, 29), numeric.mul-index(i, 37))
+        value = numeric.add-index(value, seed)
         data[i]: {
-            ok -> it = to-byte(value & 255)
+            ok -> it = numeric.to-byte(value & 255)
 
             -> return
         }
@@ -55,24 +55,24 @@ run-case-block = (name str, source []byte, target []byte, expect-fallback bool, 
     fs.remove(src-path)
     fs.remove(dst-path)
     fs.remove(out-path)
-    delta-check(write-file-platform(src-path, source), 'write delta source')
-    delta-check(write-file-platform(dst-path, target), 'write delta target')
-    src-fd = platform-open(src-path, false)
-    dst-fd = platform-open(dst-path, false)
-    out-fd = platform-open(out-path, true)
+    delta-check(file-io.write-file-platform(src-path, source), 'write delta source')
+    delta-check(file-io.write-file-platform(dst-path, target), 'write delta target')
+    src-fd = platform.platform-open(src-path, false)
+    dst-fd = platform.platform-open(dst-path, false)
+    out-fd = platform.platform-open(out-path, true)
     delta-check(src-fd >= 0 && dst-fd >= 0 && out-fd >= 0, 'open delta files')
-    reset-state()
-    streamed, fallback = delta-stream(src-fd, dst-fd, out-fd, source.len(), target.len(), block-size, limit)
+    model.reset-state()
+    streamed, fallback = delta.delta-stream(src-fd, dst-fd, out-fd, source.len(), target.len(), block-size, limit)
     delta-check(streamed, name - ' stream')
     delta-check(fallback == expect-fallback, name - ' fallback decision')
-    src-closed = platform-close(src-fd)
-    dst-closed = platform-close(dst-fd)
-    out-closed = platform-close(out-fd)
+    src-closed = platform.platform-close(src-fd)
+    dst-closed = platform.platform-close(dst-fd)
+    out-closed = platform.platform-close(out-fd)
     delta-check(src-closed && dst-closed && out-closed, name - ' close')
     ! fallback -> {
-        source-digest, source-ok = file-digest(src-path, source.len())
-        output-digest, output-ok = file-digest(out-path, source.len())
-        delta-check(source-ok && output-ok && sha256-equal(source-digest, output-digest), name - ' byte equality')
+        source-digest, source-ok = file-io.file-digest(src-path, source.len())
+        output-digest, output-ok = file-io.file-digest(out-path, source.len())
+        delta-check(source-ok && output-ok && checksum.sha256-equal(source-digest, output-digest), name - ' byte equality')
     }
     reused = STATS.reused-bytes
     ok = true
@@ -92,17 +92,17 @@ run-case = (name str, source []byte, target []byte, expect-fallback bool) (ok bo
 make-weak-collision-block = (block i64, seed i64) (data []byte) {
     data = with-len(65536)
     pattern []byte = with-len(32)
-    state u32 = i64-to-u32(add-index(block, seed))
+    state u32 = numeric.i64-to-u32(numeric.add-index(block, seed))
     i <- [0..32): {
-        state = weak-add-u32(weak-mul-u32(state, 1664525), 1013904223)
+        state = checksum.weak-add-u32(checksum.weak-mul-u32(state, 1664525), 1013904223)
         pattern[i]: {
-            ok -> it = to-byte(u32-to-i64((state >> 24) & 255))
+            ok -> it = numeric.to-byte(numeric.u32-to-i64((state >> 24) & 255))
 
             -> return
         }
     }
     i <- [0..data.len()): {
-        value, present = read-byte-at(pattern, i & 31)
+        value, present = file-io.read-byte-at(pattern, i & 31)
         ! present -> return
         data[i]: {
             ok -> it = value
@@ -114,11 +114,11 @@ make-weak-collision-block = (block i64, seed i64) (data []byte) {
 
 make-random-io-block = (block i64, seed i64) (data []byte) {
     data = with-len(65536)
-    state u32 = i64-to-u32(add-index(block, seed))
+    state u32 = numeric.i64-to-u32(numeric.add-index(block, seed))
     i <- [0..data.len()): {
-        state = weak-add-u32(weak-mul-u32(state, 1664525), 1013904223)
+        state = checksum.weak-add-u32(checksum.weak-mul-u32(state, 1664525), 1013904223)
         data[i]: {
-            ok -> it = to-byte(u32-to-i64((state >> 24) & 255))
+            ok -> it = numeric.to-byte(numeric.u32-to-i64((state >> 24) & 255))
 
             -> return
         }
@@ -138,7 +138,7 @@ run-delta-tests = () {
     }
     ok, reused = run-case('insert', inserted, target, false)
     delta-check(ok && reused == target.len(), 'insert reuses every old block')
-    delta-check(mul-index(reused, 100) >= mul-index(inserted.len(), 95), 'insert reuse at least 95 percent')
+    delta-check(numeric.mul-index(reused, 100) >= numeric.mul-index(inserted.len(), 95), 'insert reuse at least 95 percent')
 
     io-target []byte = []
     io-source = append-block([], make-random-io-block(1000, 7))
@@ -159,7 +159,7 @@ run-delta-tests = () {
 
     reordered []byte = []
     i <- [0..32): {
-        reordered = append-block(reordered, make-block(sub-index(31, i), 3))
+        reordered = append-block(reordered, make-block(numeric.sub-index(31, i), 3))
     }
     ok, reused = run-case('reorder', reordered, target, false)
     delta-check(ok && reused == target.len(), 'reorder reuses every old block')
@@ -171,7 +171,7 @@ run-delta-tests = () {
 
     boundary []byte = []
     i <- [0..4): {
-        boundary = append-block(boundary, make-block(add-index(i, 200), 11))
+        boundary = append-block(boundary, make-block(numeric.add-index(i, 200), 11))
     }
     ok, reused = run-case('four-block-boundary', boundary, boundary, false)
     delta-check(ok && reused == boundary.len(), 'exact four block boundary')
@@ -190,7 +190,7 @@ run-delta-tests = () {
     tail []byte = with-len(100)
     i <- [0..tail.len()): {
         tail[i]: {
-            ok -> it = to-byte(i)
+            ok -> it = numeric.to-byte(i)
 
             -> return
         }
@@ -205,7 +205,7 @@ run-delta-tests = () {
         constant []byte = with-len(4096)
         j <- [0..4096): {
             constant[j]: {
-                ok -> it = to-byte(add-index(i, 100))
+                ok -> it = numeric.to-byte(numeric.add-index(i, 100))
 
                 -> return
             }
