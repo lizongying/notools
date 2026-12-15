@@ -1,5 +1,12 @@
 # 更新日誌
 
+## v0.1.64
+
+- build(ci): bump the pinned Nolang compiler to v0.4.70 in CI and all eight package manifests
+- build(ci): refresh the Windows compiler asset URL and SHA256 checksum for v0.4.70
+- build(ci): update the native Windows diagnostic workflow to the v0.4.70 compiler
+- docs(downstream): update the compiler pin and AST package version notes for v0.4.70
+
 ## v0.1.54
 
 - build(ci): bump the pinned Nolang compiler to v0.4.49 in CI and all eight package manifests
