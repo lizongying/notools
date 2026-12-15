@@ -7,6 +7,10 @@ sidebar_position: 2
 本頁面收錄 Nolang 各版本的發布紀錄，與倉庫根目錄的 `HISTORY.md` 保持一致。
 
 
+## v0.1.65
+
+- fix(stdbuf): import the whole std/process module instead of a single symbol so the Linux build no longer fails on process.proc-info field lookup
+
 ## v0.1.64
 
 - build(ci): bump the pinned Nolang compiler to v0.4.70 in CI and all eight package manifests

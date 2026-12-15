@@ -1,5 +1,9 @@
 # 更新日誌
 
+## v0.1.65
+
+- fix(stdbuf): import the whole std/process module instead of a single symbol so the Linux build no longer fails on process.proc-info field lookup
+
 ## v0.1.64
 
 - build(ci): bump the pinned Nolang compiler to v0.4.70 in CI and all eight package manifests
