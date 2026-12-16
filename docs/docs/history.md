@@ -13,6 +13,7 @@ sidebar_position: 2
 - build(ci): refresh the Windows compiler asset URL and SHA256 checksum for v0.4.74
 - build(ci): update the native Windows diagnostic workflow to the v0.4.74 compiler
 - docs(downstream): update the compiler pin and AST package version notes for v0.4.74
+- refactor: inline option-match into expression for 63 to-str conversion sites across 35 files
 
 ## v0.1.65
 
