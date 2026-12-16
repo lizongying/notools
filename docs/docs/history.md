@@ -7,6 +7,13 @@ sidebar_position: 2
 本頁面收錄 Nolang 各版本的發布紀錄，與倉庫根目錄的 `HISTORY.md` 保持一致。
 
 
+## v0.1.66
+
+- build(ci): bump the pinned Nolang compiler to v0.4.74 in CI and all eight package manifests
+- build(ci): refresh the Windows compiler asset URL and SHA256 checksum for v0.4.74
+- build(ci): update the native Windows diagnostic workflow to the v0.4.74 compiler
+- docs(downstream): update the compiler pin and AST package version notes for v0.4.74
+
 ## v0.1.65
 
 - fix(stdbuf): import the whole std/process module instead of a single symbol so the Linux build no longer fails on process.proc-info field lookup
