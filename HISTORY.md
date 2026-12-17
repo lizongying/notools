@@ -1,5 +1,10 @@
 # 更新日誌
 
+## v0.1.67
+
+- fix(nouv): remove unreachable catch-all option-match arms flagged by v0.4.74 optxarm1
+- fix(nouv): declare added/build-ok/dist-dir in enclosing scope for v0.4.74 4bek3xc6
+
 ## v0.1.66
 
 - build(ci): bump the pinned Nolang compiler to v0.4.74 in CI and all eight package manifests
