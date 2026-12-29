@@ -123,12 +123,18 @@ resolve-ref = (git-dir str, ref str) (o ?oid) {
         return
     }
 
+    ; v0.4.90 中反复把 refs.read-ref 结果绑回同一个 ?oid 输出槽、并在 match 臂里 return
+    ; 会让后续成功解析返回全零 oid；每次尝试改用独立局部，再经 ok(it) 写入输出槽。
     ; try HEAD first (most common short name)
     {
         ref == 'HEAD' -> {
-            o = refs.read-ref(git-dir, 'HEAD')
-            o: {
-                ok -> return
+            head ?oid
+            head = refs.read-ref(git-dir, 'HEAD')
+            head: {
+                ok -> {
+                    o = ok(it)
+                    return
+                }
 
                 nil || err -> {
                 }
@@ -137,41 +143,47 @@ resolve-ref = (git-dir str, ref str) (o ?oid) {
     }
 
     ; try as full ref name (refs/heads/..., refs/tags/...)
-    o = refs.read-ref(git-dir, ref)
-    o: {
-        ok -> return
+    full ?oid
+    full = refs.read-ref(git-dir, ref)
+    full: {
+        ok -> {
+            o = ok(it)
+            return
+        }
 
         nil || err -> {
         }
     }
 
     ; try as refs/heads/<ref>
-    o = refs.read-ref(git-dir, 'refs/heads/' - ref)
-    o: {
-        ok -> return
+    branch ?oid
+    branch = refs.read-ref(git-dir, 'refs/heads/' - ref)
+    branch: {
+        ok -> {
+            o = ok(it)
+            return
+        }
 
         nil || err -> {
         }
     }
 
     ; try as refs/tags/<ref>
-    o = refs.read-ref(git-dir, 'refs/tags/' - ref)
-    tags-ok = false
-    o: {
-        ok -> tags-ok = true
+    tag ?oid
+    tag = refs.read-ref(git-dir, 'refs/tags/' - ref)
+    tag: {
+        ok -> {
+            o = ok(it)
+            return
+        }
 
         nil || err -> {
         }
     }
-    {
-        tags-ok -> return
 
-        ref.len-bytes() == 40 -> {
-
-            ; try as 40-char hex oid (must be exactly 40 chars)
-
-            o = oid.oid-from-hex(ref)
-        }
+    ; try as 40-char hex oid (must be exactly 40 chars)
+    ref.len-bytes() == 40 -> {
+        o = oid.oid-from-hex(ref)
     }
 }
 
