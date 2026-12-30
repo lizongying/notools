@@ -417,7 +417,7 @@ stretch = (img image, clip i64) (out image) {
 
     ; Compute clip counts
     #{overflow=wrap}
-    clip-count = n * clip / 100
+    clip-count = (n * clip / 100) ?? 0
 
     ; Find low clip
     low = 0
@@ -442,32 +442,26 @@ stretch = (img image, clip i64) (out image) {
         }
     }
 
-    ; Find high clip
+    ; Find high clip (plain i64 index; avoid break-after-assign abort)
     high = 255
     acc = 0
-    i <- (0..256): {
-        hv i64 = hist[255 - i]: {
-            ok -> it
-
-            -> 0
-        }
-
-        #{overflow=wrap}
-        nv7 = acc + hv: {
-            ok -> it
-
-            -> 0
-        }
-        acc = nv7
-        acc > clip-count -> {
-
-            #{overflow=wrap}
-            high = 255 - i: {
+    hi-found = false
+    i <- [0..256): {
+        ! hi-found -> {
+            idx = (255 - i) ?? 0
+            hv i64 = hist[idx]: {
                 ok -> it
 
                 -> 0
             }
-            break
+
+            #{overflow=wrap}
+            nv7 = (acc + hv) ?? 0
+            acc = nv7
+            acc > clip-count -> {
+                high = idx
+                hi-found = true
+            }
         }
     }
     {
@@ -481,7 +475,11 @@ stretch = (img image, clip i64) (out image) {
     lut str = with-len(256)
 
     #{overflow=wrap}
-    range = high - low
+    range = (high - low) ?? 0
+    range <= 0 -> {
+        out = image.copy(img)
+        return
+    }
     i <- [0..256): {
         {
             i < low -> {
@@ -495,11 +493,7 @@ stretch = (img image, clip i64) (out image) {
             -> {
 
                 #{overflow=wrap}
-                tm i64 = (i - low) * 255 / range: {
-                    ok -> it
-
-                    -> 0
-                }
+                tm i64 = ((i - low) * 255 / range) ?? 0
                 lut = set-byte-at(lut, i, tm)
             }
         }

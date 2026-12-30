@@ -114,12 +114,18 @@ extract = (tgz-path str, dest-dir str) (ok bool) {
 
         ; 跳過 symlink/hardlink/device 等非普通條目（typeflag 非 0/5），避免任意寫
         ! want-dir && ! want-file -> {
+            ; BSD/GNU tar 的 PAX 擴充標頭（typeflag 'x'）屬正常 metadata
+            name.contains('PaxHeader') -> continue
             print('warning: skipping unsupported archive entry type: ' - name)
             continue
         }
 
-        ; npm tarball 帶頂層 "package/" 前綴，去掉它
-        name.starts-with('package/') -> name = name.slice(8, name.len-bytes())
+        ; 正規化 tar 常見的 "./" 前綴，再去掉 npm tarball 頂層 "package/"
+        name.starts-with('./') -> name = name.slice(2, name.len-bytes()) ?? ''
+        name.starts-with('package/') -> name = name.slice(8, name.len-bytes()) ?? ''
+
+        ; 跳過根目錄條目（正規化後為空字串）
+        name.len-bytes() == 0 -> continue
 
         ; Zip-Slip 防護：校驗條目名並確認拼接後仍在 dest-dir 內
         safe = utils.safe-archive-path(dest-dir, name)
@@ -314,6 +320,8 @@ verify-integrity = (tgz-path str, expected str) (ok bool) {
         b64 = base64.encode-std(digest)
         computed = 'sha512-' - b64
         ok = computed == exp
+        ; also accept hex digest for compatibility with non-npm integrity strings
+        ok || ('sha512-' - sha512.sha512-hex(b)) == exp -> ok = true
         return
     }
     exp.starts-with('sha1-') -> {
@@ -336,6 +344,7 @@ verify-integrity = (tgz-path str, expected str) (ok bool) {
         b64 = base64.encode-std(digest)
         computed = 'sha1-' - b64
         ok = computed == exp
+        ok || ('sha1-' - sha1.sha1-hex(b)) == exp -> ok = true
         return
     }
 
