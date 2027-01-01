@@ -4,7 +4,6 @@
 ; Supports the Simple API (PEP 503), JSON API, authentication, and retries.
 
 # nouv/src/utils
-# nouv/src/httpclient
 # nouv/src/jsonx
 
 ;
@@ -100,27 +99,35 @@ get-index-url = () (url str) {
 ; network helpers — pure Nolang (no curl / python3 / external process)
 ;
 ; Constraints that shape this module:
-;   - The built-in http.get (src/std/net/http.no) caps responses at
-;     HTTP-MAX-RESPONSE (16 KB); PyPI JSON metadata is ~190 KB.
+;   - PyPI JSON metadata is ~190 KB; the standard library http client now
+;     allows up to HTTP-MAX-RESPONSE (64 MiB) with a 30s default timeout.
 ;   - The std json module crashes at runtime in this compiler build
 ;     (option-match `it` loses its type → silent crash on `.get`).
-; So we fetch with the raw tls module via httpclient (handles arbitrarily
-; large, multi-record bodies) and decode the needed fields with the
-; companion jsonx scanner — both pure Nolang.
+; So we fetch directly via std net/http (http.get-with-retry) and decode the
+; needed fields with the companion jsonx scanner — both pure Nolang.
 ; ═══════════════════════════════════════════════
 
 ; fetch-package-json — fetch PyPI JSON metadata and decode to the flat info
-; string the resolver consumes (nil on failure).  Pure Nolang: the tls-based
-; httpclient handles the ~190 KB multi-record response, jsonx does the decode.
+; string the resolver consumes (nil on failure).  Pure Nolang: std net/http
+; handles the ~190 KB response, jsonx does the decode.
 fetch-package-json = (name str) (body ?str) {
     body = nil
 
     base = get-json-url()
     url = base - name - '/json'
 
-    status, raw, ok = httpclient.http-get-bytes(url)
-    ok -> {
-        status == 200 -> body = jsonx.parse-package-json-native(raw)
+    resp = http.get-with-retry(url, 4)
+    resp: {
+        ok -> {
+            st = it.status-code
+            txt = it.body
+            st == 200 -> {
+                raw = txt.to-bytes()
+                body = jsonx.parse-package-json-native(raw)
+            }
+        }
+
+        -> _
     }
 }
 
@@ -134,15 +141,24 @@ fetch-package-json-version = (name str, ver str) (body ?str) {
 
     url = PYPI-JSON-URL - name - '/' - ver - '/json'
 
-    status, raw, ok = httpclient.http-get-bytes(url)
-    ok -> {
-        status == 200 -> body = jsonx.parse-package-json-native(raw)
+    resp = http.get-with-retry(url, 4)
+    resp: {
+        ok -> {
+            st = it.status-code
+            txt = it.body
+            st == 200 -> {
+                raw = txt.to-bytes()
+                body = jsonx.parse-package-json-native(raw)
+            }
+        }
+
+        -> _
     }
 }
 
 ; str-to-bytes — copy a (small) string into a []byte.  str.byte is reliable for
 ; small strings, so this is fine for the test-fixture wrappers below.  The real
-; fetch path uses http-get-bytes and never goes through here.
+; fetch path uses std http.get-with-retry and never goes through here.
 str-to-bytes = (s str) (out []byte) {
     n = s.len-bytes()
     out = with-len(n)
@@ -165,9 +181,9 @@ parse-releases-json = (s str) (versions ?str) {
     versions = nil
 
     b = str-to-bytes(s)
-    os, oe, ok = jsonx.json-get-object(b, 'releases')
+    obj, oe, ok = jsonx.json-get-object(b, 'releases')
     ok -> {
-        keys = jsonx.json-get-object-keys(b, os, oe)
+        keys = jsonx.json-get-object-keys(b, obj, oe)
         keys != '' -> versions = keys
     }
 }
@@ -265,7 +281,7 @@ download-package = (name str, ver str, dest str) (ok bool) {
     ok = false
     url-opt = get-package-url(name, ver)
     url-opt: {
-        ok -> ok = httpclient.http-download(it, dest)
+        ok -> ok = http.download-to-file(it, dest)
 
         nil -> {
         }
@@ -436,8 +452,12 @@ get-simple-index = (name str) (index ?str) {
     norm-name = utils.replace-char-str(norm-name, "-", "_")
     url = base - norm-name - '/'
 
-    status, idx, ok = httpclient.http-get(url)
-    ok -> index = idx
+    resp = http.get-with-retry(url, 4)
+    resp: {
+        ok -> index = it.body
+
+        -> _
+    }
 }
 
 ; ═══════════════════════════════════════════════
@@ -465,8 +485,12 @@ get-simple-index = (name str) (index ?str) {
 search-packages = (query str) (results str) {
     results = ''
     base = 'https://pypi.org/search/?q=' - query
-    status, body, ok = httpclient.http-get(base)
-    ok -> results = extract-project-names(body)
+    resp = http.get-with-retry(base, 4)
+    resp: {
+        ok -> results = extract-project-names(it.body)
+
+        -> _
+    }
 }
 
 ; ═══════════════════════════════════════════════
@@ -532,7 +556,7 @@ get-auth-headers = () (headers str) {
 
     ; 1. check UV_TOKEN
     token str = ''
-    env-str('UV_TOKEN', token)
+    token = env-str('UV_TOKEN')
     {
         token != '' -> {
             headers = 'Authorization: Bearer ' - token - '\n'
@@ -542,7 +566,7 @@ get-auth-headers = () (headers str) {
 
     ; 2. check PIP_TOKEN
     pip-token str = ''
-    env-str('PIP_TOKEN', pip-token)
+    pip-token = env-str('PIP_TOKEN')
     {
         pip-token != '' -> {
             headers = 'Authorization: Bearer ' - pip-token - '\n'
@@ -553,8 +577,8 @@ get-auth-headers = () (headers str) {
     ; 3. check UV_USERNAME + UV_PASSWORD
     user str = ''
     pass str = ''
-    env-str('UV_USERNAME', user)
-    env-str('UV_PASSWORD', pass)
+    user = env-str('UV_USERNAME')
+    pass = env-str('UV_PASSWORD')
     {
         user != '' -> {
             pass != '' -> {
@@ -569,8 +593,8 @@ get-auth-headers = () (headers str) {
     ; 4. check PIP_USERNAME + PIP_PASSWORD
     pip-user str = ''
     pip-pass str = ''
-    env-str('PIP_USERNAME', pip-user)
-    env-str('PIP_PASSWORD', pip-pass)
+    pip-user = env-str('PIP_USERNAME')
+    pip-pass = env-str('PIP_PASSWORD')
     {
         pip-user != '' -> {
             pip-pass != '' -> {
@@ -603,7 +627,7 @@ read-netrc = (host str) (user str, pass str, ok bool) {
     pass = ''
 
     home str = ''
-    env-str('HOME', home)
+    home = env-str('HOME')
     {
         home == '' -> return
     }

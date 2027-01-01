@@ -64,8 +64,9 @@ enabled: true
 - 🔴 **空 `str` 的 `data == NULL`**：`eq(x, n)` 在 `n > 0` 直接崩（含 `str.slice` 提前 return 的空视图）
   ⇒ 空串断言一律 `n = 0`。
 - 🔴 `t[i]` / `s[i]` **越界读是 `err` 不是 `-1`**：断言 tag，不要断言兜底值。
-- 🔴 不写 `free`（deferred move + 作用域退出自动销毁）；协程只能写成 `awy { r = co f() }`，`co` 组外非法
-  （`E_CO_OUTSIDE_GROUP`）；`go` **不是**关键字，`run` 已移除，`awy <handle>` 已废除。
+- 🔴 不写 `free`（deferred move + 作用域退出自动销毁）；协程只有匿名 `awy { co f(ch) }` / `co { ... }`，
+  没有结果位，`co` 组外非法（`E_CO_OUTSIDE_GROUP`）；`co <name>` 报 `c0nm1a1a`，结果走通道；
+  `go` **不是**关键字，`run` 已移除，`awy <handle>` 已废除。
 - 🔴 match 各臂绑定变量**不得同名**（不同类型同名会静默串型，checker 不报）；`?t` 解包优先用 `it`。
 - 🔴 `#{overflow=...}` **只作用于下一行陈述**（L3），挂在函数头 / 块头上对 codegen 无效。
 - 🔴 **顶层数据绑定（全局/常量）按首字符四档**（`build/global_case.go` / `build/module_check.go`，
@@ -84,6 +85,14 @@ enabled: true
   `docs/docs/lang/syntax.md` 循环章节。
 - 🔴 模块内避免全局可变状态。
 - 每条语句独占一行（`;` 是注释标记，不是语句分隔符）；4 空格缩进；文件以单个换行结尾。
+
+### 4.1 返回值复用与 `?no` 状态槽（静默出错高发）
+
+- 🔴 **输出槽是调用方存储的借用：可读也可写**。`z = f()` 把 `z` 借给 `f`，函数入口读 `c` 看到 `z` 的当前值、写 `c` 直接改 `z`；复用旧值直接用 `c`（或方法 `self`），**不要另拆一个只读输入变量**。注意 `src/mir/hir2mir.go` 目前对纯量结果参数（`i64`/`bool`/`char`/指针）入口补零，聚合类型（`str`/`[]T`/struct 等）保留调用方槽。
+- 🔴 **复用同一个 `?no` 状态变量时，函数入口必须 `r = nil`**：否则成功呼叫不会清掉上次的 `err`，调用方读到残留错误（`c` 已更新、`r` 仍为 `err`）。`?no` 只接受 `nil` / `err(...)`。
+- 🔴 **块 match 主体正常走完匹配 `nil` 而非 `ok`**：`{ c ?= expr }: { ... }` 要保留成功写入须写 `nil -> _`、`err -> <回退>`；只写 `-> <回退>` 会连成功路径一起覆盖。
+- 🔴 **option / 安全索引 / 数学运算必须在用处在地消费**：首选 `a ?= b`（上抛）、`a ?= b ? c`（补 `nil`、上抛 `err`）、`a = b ?? c`（`nil` 与 `err` 全兜底），或内联 match；**不要为单次解包造外部帮助函数**（`get` / `ADD` / `div-checked` / `div-or-zero` 之类；多一次调用与结果参数回填，且 `-> 0` 兜底臂会把 `err` 静默吞掉，背离安全目标）。`?` 只补 `nil`，`??` 补 `nil` 与 `err`；安全索引越界是 `err`，要兜底越界须用 `??` 或内联 match；算术随目标定型，`t = a / b ?? 0` 报 `c0nlc003`，请用 `t ?= a + b`、内联 match `t = a / b: { ok -> it  -> 0 }`，或先 `x = a / b` 再 `t = x ?? 0`。
+- 完整三模式选型（`?T` / 纯值 / 复用输出槽 + `?no`）见 `docs/docs/lang/return-value-patterns.md` 与 `AGENTS.md` §3.5。
 
 ## 5. 应用侧验证
 

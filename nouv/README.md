@@ -197,7 +197,6 @@ nouv 兼容 uv 的环境变量命名（`UV_*`），同时支持 pip 的 `PIP_*` 
 | `src/dependency.no` | 依赖解析与版本约束 |
 | `src/resolver.no` | 回溯依赖解析器（PEP 508 + 环境标记） |
 | `src/registry.no` | PyPI 注册表 HTTP 客户端（Simple API / JSON API） |
-| `src/httpclient.no` | 纯 Nolang HTTPS/1.1 GET 客户端（基于 std tls，带超时预算） |
 | `src/jsonx.no` | 轻量 JSON 解析器（绕过 std json 运行时缺陷，供注册表 JSON API 使用） |
 | `src/installer.no` | 包安装与卸载（wheel/sdist） |
 | `src/venv.no` | 虚拟环境管理 |
@@ -230,7 +229,6 @@ nouv/
 │   ├── cache.no         ; 全局缓存管理
 │   ├── config.no        ; pyproject.toml 配置
 │   ├── dependency.no    ; 依赖解析
-│   ├── httpclient.no    ; 纯 Nolang HTTPS 客户端
 │   ├── installer.no     ; 包安装/卸载
 │   ├── jsonx.no         ; 轻量 JSON 解析器
 │   ├── lockfile.no      ; uv.lock 锁文件
@@ -285,7 +283,7 @@ NO_BIN=/absolute/path/to/no no run tests/run-all.no
 - sdist 构建（`python -m build`）与从源码安装（`install-from-source`）为简化实现，仍需系统 `python3`/`pip`
 - 环境标记中 `python_version` 通过 `python3 -c` 获取，依赖系统 Python
 - Wheel 安装的 entry point 脚本为简化实现
-- 网络相关命令（`add`/`sync`/`lock`/`publish`、`python install`、`tool run`、sdist 下载）需要联网，回归仅在离线单元层面验证；HTTP 客户端带可配置超时预算（`NOUV_HTTP_TIMEOUT`，默认 30s）
+- 网络相关命令（`add`/`sync`/`lock`/`publish`、`python install`、`tool run`、sdist 下载）需要联网，回归仅在离线单元层面验证；直接使用 std `net/http`（重试、重定向、代理自动识别），超时预算由 `NO_HTTP_TIMEOUT` 配置（默认 30s）
 - 归档读写、目录遍历、文件查找等已改为纯 Nolang 实现（std `archive/tar`、`archive/zip`、`fs`），不再依赖外部 `tar`/`unzip`/`find`/`ls`/`uname`；仅 `tool.no` 的部分软链/路径操作仍调用系统 `ln`/`ls`
 
 ## 许可证

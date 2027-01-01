@@ -320,7 +320,8 @@ webp-br-read-bit = (data []byte, pos i64, buf i64, cnt i64) (val i64, new-pos i6
 ; out-codes []byte: output code values
 ; out-first []byte: first code per length 1..15
 ; out-count []byte: count per length 1..15
-webp-build-huff-codes = (code-lens []byte, n-symbols i64, out-codes []byte, out-first []byte, out-count []byte) {
+webp-build-huff-codes = (code-lens []byte, n-symbols i64, out-codes []byte, out-first []byte, out-count []byte) (out-first2 []byte) {
+    out-first2 = out-first
     i <- [0..n-symbols): {
         cl = code-lens[i]: {
             ok -> it
@@ -352,7 +353,7 @@ webp-build-huff-codes = (code-lens []byte, n-symbols i64, out-codes []byte, out-
     }
     fc = 0
     ln-l <- [1..16): {
-        out-first[ln-l]: {
+        out-first2[ln-l]: {
             ok -> it = fc
 
             -> _
@@ -375,7 +376,7 @@ webp-build-huff-codes = (code-lens []byte, n-symbols i64, out-codes []byte, out-
     }
     next-code []byte = with-len(16)
     ln-l <- [1..16): {
-        d9v2 = out-first[ln-l]: {
+        d9v2 = out-first2[ln-l]: {
             ok -> it
 
             -> 0
@@ -799,7 +800,7 @@ webp-decode-meta-huff = (data []byte, pos i64, buf i64, cnt i64, n-syms i64) (ou
             meta-codes []byte = with-len(19)
             meta-first []byte = with-len(16)
             meta-count []byte = with-len(16)
-            webp-build-huff-codes(meta-lens, 19, meta-codes, meta-first, meta-count)
+            meta-first = webp-build-huff-codes(meta-lens, 19, meta-codes, meta-first, meta-count)
 
             ; Use the flat i64 first/count table decoder (same one used for the
             ; main image) for the 19-symbol code-length tree. The []byte variant
@@ -986,7 +987,8 @@ webp-decode-meta-huff = (data []byte, pos i64, buf i64, cnt i64, n-syms i64) (ou
 ; returns out []byte: ARGB pixel data (4 bytes per pixel), new-pos, new-buf, new-cnt
 ; webp-fill-lens: copy a per-table lens vec (from webp-decode-meta-huff) into a
 ; flat group buffer at an offset. dst/doff alias-free write.
-webp-fill-lens = (dst []byte, doff i64, src []byte) {
+webp-fill-lens = (dst []byte, doff i64, src []byte) (dst-out []byte) {
+    dst-out = dst
     i <- [0..src.len()): {
 
         ; place-match 写 RHS 裸读是打包 option（bug19）——两段式暂存
@@ -997,7 +999,7 @@ webp-fill-lens = (dst []byte, doff i64, src []byte) {
         }
 
         #{overflow=wrap}
-        dst[doff + i]: {
+        dst-out[doff + i]: {
             ok -> it = b
 
             -> _
@@ -1007,11 +1009,13 @@ webp-fill-lens = (dst []byte, doff i64, src []byte) {
 
 ; webp-build-huff-codes-off: canonical Huffman build writing into flat buffers at offsets.
 ; first/count hold canonical code offsets which can exceed 255 (16-bit), hence []i64.
-webp-build-huff-codes-off = (lens []byte, loff i64, n i64, codes []byte, coff i64, first []i64, foff i64, count []i64, koff i64) {
+webp-build-huff-codes-off = (lens []byte, loff i64, n i64, codes []byte, coff i64, first []i64, foff i64, count []i64, koff i64) (first-out []i64, count-out []i64) {
+    count-out = count
+    first-out = first
     z <- [0..16): {
 
         #{overflow=wrap}
-        count[koff + z]: {
+        count-out[koff + z]: {
             ok -> it = 0
 
             -> _
@@ -1035,7 +1039,7 @@ webp-build-huff-codes-off = (lens []byte, loff i64, n i64, codes []byte, coff i6
 
                     -> 0
                 }
-                d9v5 = count[ki]: {
+                d9v5 = count-out[ki]: {
                     ok -> it
 
                     -> 0
@@ -1048,7 +1052,7 @@ webp-build-huff-codes-off = (lens []byte, loff i64, n i64, codes []byte, coff i6
 
                     -> 0
                 }
-                count[ki]: {
+                count-out[ki]: {
                     ok -> it = inc5
 
                     -> _
@@ -1060,14 +1064,14 @@ webp-build-huff-codes-off = (lens []byte, loff i64, n i64, codes []byte, coff i6
     ln-l <- [1..16): {
 
         #{overflow=wrap}
-        first[foff + ln-l]: {
+        first-out[foff + ln-l]: {
             ok -> it = fc
 
             -> _
         }
 
         #{overflow=wrap}
-        cfl = count[koff + ln-l]: {
+        cfl = count-out[koff + ln-l]: {
             ok -> it
 
             -> 0
@@ -1085,7 +1089,7 @@ webp-build-huff-codes-off = (lens []byte, loff i64, n i64, codes []byte, coff i6
     }
     next-code []byte = with-len(16)
     ln-l <- [1..16): {
-        d9v6 = first[foff + ln-l]: {
+        d9v6 = first-out[foff + ln-l]: {
             ok -> it
 
             -> 0
@@ -1603,36 +1607,36 @@ webp-decode-argb-image = (data []byte, pos i64, buf i64, cnt i64, img-w i64, img
         pos = tp
         buf = tb
         cnt = tc
-        webp-fill-lens(lens-0, gb0, tl0)
-        webp-build-huff-codes-off(lens-0, gb0, ts0, codes-0, gb0, first-0, gf, count-0, gf)
+        lens-0 = webp-fill-lens(lens-0, gb0, tl0)
+        first-0, count-0 = webp-build-huff-codes-off(lens-0, gb0, ts0, codes-0, gb0, first-0, gf, count-0, gf)
 
         tl1, tp, tb, tc = webp-decode-meta-huff(data, pos, buf, cnt, 256)
         pos = tp
         buf = tb
         cnt = tc
-        webp-fill-lens(lens-1, gb1, tl1)
-        webp-build-huff-codes-off(lens-1, gb1, 256, codes-1, gb1, first-1, gf, count-1, gf)
+        lens-1 = webp-fill-lens(lens-1, gb1, tl1)
+        first-1, count-1 = webp-build-huff-codes-off(lens-1, gb1, 256, codes-1, gb1, first-1, gf, count-1, gf)
 
         tl2, tp, tb, tc = webp-decode-meta-huff(data, pos, buf, cnt, 256)
         pos = tp
         buf = tb
         cnt = tc
-        webp-fill-lens(lens-2, gb1, tl2)
-        webp-build-huff-codes-off(lens-2, gb1, 256, codes-2, gb1, first-2, gf, count-2, gf)
+        lens-2 = webp-fill-lens(lens-2, gb1, tl2)
+        first-2, count-2 = webp-build-huff-codes-off(lens-2, gb1, 256, codes-2, gb1, first-2, gf, count-2, gf)
 
         tl3, tp, tb, tc = webp-decode-meta-huff(data, pos, buf, cnt, 256)
         pos = tp
         buf = tb
         cnt = tc
-        webp-fill-lens(lens-3, gb1, tl3)
-        webp-build-huff-codes-off(lens-3, gb1, 256, codes-3, gb1, first-3, gf, count-3, gf)
+        lens-3 = webp-fill-lens(lens-3, gb1, tl3)
+        first-3, count-3 = webp-build-huff-codes-off(lens-3, gb1, 256, codes-3, gb1, first-3, gf, count-3, gf)
 
         tl4, tp, tb, tc = webp-decode-meta-huff(data, pos, buf, cnt, 40)
         pos = tp
         buf = tb
         cnt = tc
-        webp-fill-lens(lens-4, gb4, tl4)
-        webp-build-huff-codes-off(lens-4, gb4, 40, codes-4, gb4, first-4, gf, count-4, gf)
+        lens-4 = webp-fill-lens(lens-4, gb4, tl4)
+        first-4, count-4 = webp-build-huff-codes-off(lens-4, gb4, 40, codes-4, gb4, first-4, gf, count-4, gf)
     }
 
     ; kCodeToPlane distance table (120 entries)
@@ -4400,7 +4404,8 @@ webp-enc-write-bits = (buf i64, cnt i64, out []byte, val i64, n i64) (new-buf i6
 ; (same construction the decoder expects: codes emitted MSB-first)
 ; lens []i64: code length per symbol (0 = unused)
 ; codes []i64: output canonical code per symbol (mutated)
-webp-enc-canonical = (lens []i64, codes []i64) {
+webp-enc-canonical = (lens []i64, codes []i64) (codes-out []i64) {
+    codes-out = codes
     n-sym = lens.len()
     count []i64 = with-len(16)
     si <- [0..n-sym): {
@@ -4465,7 +4470,7 @@ webp-enc-canonical = (lens []i64, codes []i64) {
                 -> 0
             }
 
-            codes[si]: {
+            codes-out[si]: {
                 ok -> it = d9v25
 
                 -> _
@@ -4498,10 +4503,11 @@ webp-enc-canonical = (lens []i64, codes []i64) {
 ; freq []i64: symbol frequencies (sum must be > 0)
 ; max-len i64: hard limit on code length (VP8L allows 15)
 ; lens []i64: output code lengths (mutated, same length as freq)
-webp-enc-huff-lens = (freq []i64, max-len i64, lens []i64) {
+webp-enc-huff-lens = (freq []i64, max-len i64, lens []i64) (lens-out []i64) {
+    lens-out = lens
     n-sym = freq.len()
     si <- [0..n-sym): {
-        lens[si]: {
+        lens-out[si]: {
             ok -> it = 0
 
             -> _
@@ -4557,7 +4563,7 @@ webp-enc-huff-lens = (freq []i64, max-len i64, lens []i64) {
 
             -> 0
         }
-        lens[s0]: {
+        lens-out[s0]: {
             ok -> it = 1
 
             -> _
@@ -4857,7 +4863,7 @@ webp-enc-huff-lens = (freq []i64, max-len i64, lens []i64) {
                     }
                     len-v = dp
                     len-v < 1 -> len-v = 1
-                    lens[sy]: {
+                    lens-out[sy]: {
                         ok -> it = len-v
 
                         -> _
@@ -5359,9 +5365,9 @@ webp-enc-write-tree = (buf i64, cnt i64, out []byte, lens []i64) (new-buf i64, n
                 }
             }
             cl-lens []i64 = with-len(19)
-            webp-enc-huff-lens(cl-freq, 7, cl-lens)
+            cl-lens = webp-enc-huff-lens(cl-freq, 7, cl-lens)
             cl-codes []i64 = with-len(19)
-            webp-enc-canonical(cl-lens, cl-codes)
+            cl-codes = webp-enc-canonical(cl-lens, cl-codes)
 
             ; kCodeLengthCodeOrder[19]
             k-order []i64 = with-len(19)
@@ -5557,7 +5563,7 @@ webp-enc-write-entropy = (buf i64, cnt i64, out []byte, main-w i64, npix i64, g 
             }
         }
         tree-codes []i64 = with-len(4096)
-        webp-enc-canonical(tree-lens, tree-codes)
+        tree-codes = webp-enc-canonical(tree-lens, tree-codes)
         k <- [0..4096): {
             d9v39 i64 = tree-codes[k]: {
                 ok -> it
@@ -6215,19 +6221,19 @@ webp-enc-write-subimage = (buf i64, cnt i64, out []byte, sub-w i64, npix i64, g 
     len-b []i64 = with-len(ts-c)
     len-a []i64 = with-len(ts-c)
     len-d []i64 = with-len(ts-d)
-    webp-enc-huff-lens(freq-g, 15, len-g)
-    webp-enc-huff-lens(freq-r, 15, len-r)
-    webp-enc-huff-lens(freq-b, 15, len-b)
-    webp-enc-huff-lens(freq-a, 15, len-a)
-    webp-enc-huff-lens(freq-d, 15, len-d)
+    len-g = webp-enc-huff-lens(freq-g, 15, len-g)
+    len-r = webp-enc-huff-lens(freq-r, 15, len-r)
+    len-b = webp-enc-huff-lens(freq-b, 15, len-b)
+    len-a = webp-enc-huff-lens(freq-a, 15, len-a)
+    len-d = webp-enc-huff-lens(freq-d, 15, len-d)
     codes-g []i64 = with-len(ts-g)
     codes-r []i64 = with-len(ts-c)
     codes-b []i64 = with-len(ts-c)
     codes-a []i64 = with-len(ts-c)
-    webp-enc-canonical(len-g, codes-g)
-    webp-enc-canonical(len-r, codes-r)
-    webp-enc-canonical(len-b, codes-b)
-    webp-enc-canonical(len-a, codes-a)
+    codes-g = webp-enc-canonical(len-g, codes-g)
+    codes-r = webp-enc-canonical(len-r, codes-r)
+    codes-b = webp-enc-canonical(len-b, codes-b)
+    codes-a = webp-enc-canonical(len-a, codes-a)
 
     ; distinct symbol counts (<=1 => decoder reads 0 bits for that channel)
     nz-g = 0
@@ -7126,19 +7132,19 @@ save = (path str, img image) (ok bool) {
     len-b []i64 = with-len(ts-c)
     len-a []i64 = with-len(ts-c)
     len-d []i64 = with-len(ts-d)
-    webp-enc-huff-lens(freq-g, 15, len-g)
-    webp-enc-huff-lens(freq-r, 15, len-r)
-    webp-enc-huff-lens(freq-b, 15, len-b)
-    webp-enc-huff-lens(freq-a, 15, len-a)
-    webp-enc-huff-lens(freq-d, 15, len-d)
+    len-g = webp-enc-huff-lens(freq-g, 15, len-g)
+    len-r = webp-enc-huff-lens(freq-r, 15, len-r)
+    len-b = webp-enc-huff-lens(freq-b, 15, len-b)
+    len-a = webp-enc-huff-lens(freq-a, 15, len-a)
+    len-d = webp-enc-huff-lens(freq-d, 15, len-d)
     codes-g []i64 = with-len(ts-g)
     codes-r []i64 = with-len(ts-c)
     codes-b []i64 = with-len(ts-c)
     codes-a []i64 = with-len(ts-c)
-    webp-enc-canonical(len-g, codes-g)
-    webp-enc-canonical(len-r, codes-r)
-    webp-enc-canonical(len-b, codes-b)
-    webp-enc-canonical(len-a, codes-a)
+    codes-g = webp-enc-canonical(len-g, codes-g)
+    codes-r = webp-enc-canonical(len-r, codes-r)
+    codes-b = webp-enc-canonical(len-b, codes-b)
+    codes-a = webp-enc-canonical(len-a, codes-a)
 
     ; distinct symbol counts (<=1 => decoder reads 0 bits for that channel)
     nz-g = 0

@@ -11,21 +11,36 @@
 # std/math.add
 ; Remote modules
 # github.com/utils/math.add
-; Local modules (must start with /)
-# /utils/math.add
+; Local package modules (must start with a package name)
+# mypkg/utils/math.add
+; Module inside the CURRENT package (sigil + space + '/')
+# /src/math.add
 ; Aliases
 # std/math.add a
 
 ; ── Old syntax (deprecated, still works) ──
 ; use std/math.add
 ; use github.com/utils/math.add
-; use /utils/math.add
+; use mypkg/utils/math.add
 ; use std/math.add a
 ```
 
+**Path forms are distinguished by adjacency, not by the path string alone:**
+
+| Written | Meaning |
+| --- | --- |
+| `# mypkg/src/math` | package-name path, resolved via `package.noml` `name` / `workspace.noml` |
+| `# mypkg.greet` | exported symbol `greet` of dependency package `mypkg`: `mypkg` must be a declared dependency key, and `greet` is looked up in that package's `lib.no` `@` export table to locate the real module (internal module path hidden). Supports aliases — if `lib.no` says `@ /src/util.greet g`, use `# mypkg.g`. |
+| `# /src/math` | module `src/math.no` inside the **current package** (space after `#`, then `/`) |
+| `#/src/math` | no-space form — **rejected** by `no build/run/test/vet` |
+
+`@` exports follow the same three forms (`@ mypkg/src/math`, `@ /src/math`, `@/src/math`).
+`no fmt` preserves the spaced form: rewriting `# /src/math` into `# src/math` would
+silently change the target from a current-package module to a package named `src`.
+
 #### Importing `.noml` configuration files directly
 
-`# /cfg/server` resolves `<name>.no` first and falls back to `<name>.noml`. The imported
+`# mypkg/cfg/server` resolves `<name>.no` first and falls back to `<name>.noml`. The imported
 file is rebuilt as nolang source: **the struct name defaults to the file name**
 (`server.noml` → `server`, overridable by a top-level `#{name = '...'}` annotation),
 each member becomes a field, and a same-named global value holds the contents
@@ -43,11 +58,11 @@ each member becomes a field, and a same-named global value holds the contents
 ```
 
 ```no
-# /cfg/server
+# mypkg/cfg/server
 
 print(server.compiler.version); v0.1.0
 
-# /cfg/server as cfg; alias only renames the value binding
+# mypkg/cfg/server as cfg; alias only renames the value binding
 
 print(cfg.host); localhost
 ```
@@ -74,8 +89,8 @@ print(cfg.host); localhost
 ```
 
 ```no
-# /cfg/db
-# /cfg/db as db2
+# mypkg/cfg/db
+# mypkg/cfg/db as db2
 
 print(db-options.host); localhost
 print(db2.host); localhost
@@ -156,15 +171,15 @@ Cross-module imports follow the same pattern:
 
 ```no
 ; ✅ Concise and intuitive
-# /src/tail.tail
-# /src/mktemp.mktemp
+# mypkg/src/tail.tail
+# mypkg/src/mktemp.mktemp
 ```
 
 ```no
 #{fmt-skip}
 ; ❌ Redundant
-; # /src/tail.tail-run
-; # /src/mktemp.mktemp-run
+; # mypkg/src/tail.tail-run
+; # mypkg/src/mktemp.mktemp-run
 ```
 
 > **Avoid keywords**: `match` (conditional match keyword), `awy` (coroutine-group keyword) cannot be used as function names. `run` is no longer reserved. Entry functions should use the module name itself (e.g. `ping.no` → `ping`).
@@ -173,7 +188,7 @@ Cross-module imports follow the same pattern:
 
 The following cases do not require a prefix:
 
-**1. Global Functions (`with-cap` / `with-len` / `with-cap-len` / `print` / `eprint` / `format`)**
+**1. Global Functions (`with-cap` / `with-len` / `with-len-cap` / `print` / `eprint` / `format`)**
 
 These 6 functions are language-level global builtins that can be used directly without a module prefix. Their comment declarations are centralized in `std/global.no` for easy reference.
 
@@ -181,7 +196,7 @@ These 6 functions are language-level global builtins that can be used directly w
 
 - `with-cap(cap)` — Create a string or slice with the specified capacity (len=0), type inferred from assignment
 - `with-len(len)` — Create a string or slice with the specified length
-- `with-cap-len(cap, len)` — Create a string or slice with specified capacity and length
+- `with-len-cap(len, cap)` — Create a string or slice with specified capacity and length
 
 **Output/Formatting:**
 
@@ -214,7 +229,7 @@ print('a={val}', val); a=42 42
 ; Capacity/length constructors (no prefix)
 b []byte = with-cap(256); ✅ pre-allocate 256 byte slots (index-writable, grows len)
 v []i64 = with-cap(100); ✅ pre-allocate 100 elements for slice
-v []i64 = with-cap-len(200, 100); ✅ capacity 200, length 100
+v []i64 = with-len-cap(100, 200); ✅ capacity 200, length 100
 v []i64 = with-len(100); ✅ length 100 slice
 
 ; `x str = with-cap(n)` + s.push(...) / s.push-str(...): GROWS in place (doubling
@@ -458,12 +473,13 @@ Nolang uses the `@` keyword to declare exports in the package root `lib.no` file
 [alias]
 ```
 
-- `path` — Module path (relative to package root, starts with `/`, without `.no` extension)
+- `path` — Module path (**must start with a package name**, e.g. `test/src/assert`, without `.no` extension)
 - `func` — Name of the function/constant/enum to export
 - `alias` — Optional alias, the name used when importing externally
 
 #### Rules
 
+- **Both `@` export paths and `#` import paths must start with a package name** (the `name` in `package.noml`, or a `workspace.noml` alias). Paths such as `@/src/utils` or `#/src/utils` (no space after the sigil) are rejected by the CLI (`build` / `run` / `test` / `vet`) — use `@ mypkg/src/utils` instead. For a module inside the same package, use the spaced form `@ /src/utils` / `# /src/utils`; it is a distinct syntax, not an alias for the rejected no-space form `@/src/utils` / `#/src/utils`.
 - Export statements can **only** be written in the package root `lib.no` file
 - One export item per line
 - Export items can only be final symbols such as functions, constants, enums
@@ -475,9 +491,9 @@ Nolang uses the `@` keyword to declare exports in the package root `lib.no` file
 
 ```no
 ; lib.no - package root export file
-@ /src/utils.greet a
-@ /src/utils.hello b
-@ /src/math.pi
+@ mypkg/src/utils.greet a
+@ mypkg/src/utils.hello b
+@ mypkg/src/math.pi
 ```
 
 ```no
@@ -502,6 +518,28 @@ External packages can only access exports declared in `lib.no` when importing vi
 ; Or use the function name directly
 # package-name.utils.greet
 ```
+
+**Two-segment form `# <pkg>.<symbol>`** — when the first segment is exactly a declared
+dependency key (the package name) rather than a module path, the second segment is
+treated as a symbol in that package's `lib.no` `@` export table. The compiler looks up
+`@ path.fn [alias]`, resolves the real module file, and merges the symbol as a bare
+name. The internal module path stays hidden:
+
+```no
+; core/lib.no: @ /src/pure.pure       → import as # core.pure
+# core.pure
+print(pure(41))                       ; 42
+
+; with an alias: @ /src/pure.pure p   → import as # core.p
+# core.p
+print(p(41))                          ; 42
+```
+
+This is equivalent to writing the full module path (`# core/src/pure.pure`) but does
+not expose it. `core` must be a declared dependency key; both the export alias and the
+real function name work as the symbol. A symbol not found in `lib.no` falls back to the
+`1qz0p808` diagnostic. Module-level exports (`@ path [alias]`) still use the full
+module path form (`# core/src/pure.pure`); the two-segment form is for symbol exports.
 
 #### LSP Support
 

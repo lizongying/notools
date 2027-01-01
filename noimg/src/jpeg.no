@@ -850,7 +850,7 @@ load = (path str) (img ?image) {
                                                         0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
                                                         0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
                                                     ]
-                                                    jpeg-idct-8x8(block, pixels)
+                                                    pixels = jpeg-idct-8x8(block, pixels)
 
                                                     ; Store decoded pixels in component buffer
                                                     ; Block position in component grid
@@ -1776,7 +1776,7 @@ jpeg-decode-progressive = (data []byte, sof-pos i64, w i64, h i64, components i6
                     0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
                     0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
                 ]
-                jpeg-idct-8x8(block, pixels)
+                pixels = jpeg-idct-8x8(block, pixels)
                 py <- [0..8): {
                     px <- [0..8): {
                         pxv2 f64 = pixels[py * 8 + px]: {
@@ -2420,7 +2420,8 @@ jpeg-extend-val = (val i64, size i64) (extended i64) {
 ; jpeg-idct-8x8: perform 2D Inverse Discrete Cosine Transform on an 8x8 block
 ; block [64]f64: input DCT coefficients (dequantized)
 ; out [64]f64: output pixel values
-jpeg-idct-8x8 = (block [64]f64, out [64]f64) {
+jpeg-idct-8x8 = (block [64]f64, out [64]f64) (out-arr [64]f64) {
+    out-arr = out
 
     ; IDCT using the formula:
     ;   f(x,y) = (1/4) * sum_{u,v} C(u)*C(v) * F(u,v) * cos((2x+1)*u*pi/16) * cos((2y+1)*v*pi/16)
@@ -2451,7 +2452,7 @@ jpeg-idct-8x8 = (block [64]f64, out [64]f64) {
             }
 
             #{overflow=wrap}
-            out[y * 8 + x]: {
+            out-arr[y * 8 + x]: {
                 ok -> it = sum * 0.25
 
                 -> _
@@ -2784,7 +2785,7 @@ jpeg-save-impl = (path str, img image, quality i64, subsampling i64) (ok bool) {
     }
 
     ; --- Scan data (real DCT + Huffman encoding) ---
-    jpeg-encode-scan(buf, img, w, h, is-gray, subsampling, qt-luma, qt-chroma)
+    buf = jpeg-encode-scan(buf, img, w, h, is-gray, subsampling, qt-luma, qt-chroma)
 
     ; --- EOI ---
     buf.push(255)
@@ -2894,29 +2895,30 @@ jpeg-write-dht = (buf []byte, table-class i64, table-id i64, lens [16]i64, vals 
 ; cnt i64: bit count (modified in place)
 ; bits i64: value to write
 ; n i64: number of bits (1-24)
-jpeg-bit-write = (buf []byte, acc i64, cnt i64, bits i64, n i64) {
-    acc = (acc << n) | (bits & ((1 << n) - 1))
+jpeg-bit-write = (buf []byte, acc i64, cnt i64, bits i64, n i64) (buf-out []byte, acc-out i64, cnt-out i64) {
+    buf-out = buf
+    acc-out = (acc << n) | (bits & ((1 << n) - 1))
 
     #{overflow=wrap}
-    cnt = cnt + n: {
+    cnt-out = cnt + n: {
         ok -> it
 
         -> _
     }
     {
-        cnt >= 8 -> {
-            byte = (acc >> (cnt - 8)) & 255
-            buf.push(byte)
+        cnt-out >= 8 -> {
+            byte = (acc-out >> (cnt-out - 8)) & 255
+            buf-out.push(byte)
 
             #{overflow=wrap}
-            cnt = cnt - 8: {
+            cnt-out = cnt-out - 8: {
                 ok -> it
 
                 -> _
             }
             {
                 byte == 255 -> {
-                    buf.push(vb)
+                    buf-out.push(0x00)
                 }
             }
         }
@@ -2932,7 +2934,8 @@ jpeg-bit-write = (buf []byte, acc i64, cnt i64, bits i64, n i64) {
 ; subsampling i64: 0=4:2:0, 1=4:4:4
 ; qt-luma []byte: luma quantization table
 ; qt-chroma []byte: chroma quantization table
-jpeg-encode-scan = (buf []byte, img image, w i64, h i64, is-gray bool, subsampling i64, qt-luma []byte, qt-chroma []byte) {
+jpeg-encode-scan = (buf []byte, img image, w i64, h i64, is-gray bool, subsampling i64, qt-luma []byte, qt-chroma []byte) (buf-out []byte) {
+    buf-loc = buf
 
     ; Bit writer state (local, not global)
     bit-acc = 0
@@ -2979,7 +2982,7 @@ jpeg-encode-scan = (buf []byte, img image, w i64, h i64, is-gray bool, subsampli
                     block = jpeg-read-block(img, mx * 8, my * 8, 0, w, h, 0)
                     dct = jpeg-dct-8x8(block)
                     q = jpeg-quantize(dct, qt-luma)
-                    prev-dc-y = jpeg-encode-block(buf, q, prev-dc-y, 0, bit-acc, bit-cnt)
+                    buf-loc, prev-dc-y, bit-acc, bit-cnt = jpeg-encode-block(buf-loc, q, prev-dc-y, 0, bit-acc, bit-cnt)
                 }
 
                 -> {
@@ -2992,21 +2995,21 @@ jpeg-encode-scan = (buf []byte, img image, w i64, h i64, is-gray bool, subsampli
                             block = jpeg-read-block(img, mx * 8, my * 8, 0, w, h, 1)
                             dct = jpeg-dct-8x8(block)
                             q = jpeg-quantize(dct, qt-luma)
-                            prev-dc-y = jpeg-encode-block(buf, q, prev-dc-y, 0, bit-acc, bit-cnt)
+                            buf-loc, prev-dc-y, bit-acc, bit-cnt = jpeg-encode-block(buf-loc, q, prev-dc-y, 0, bit-acc, bit-cnt)
 
                             ; Cb block (full resolution)
                             #{overflow=wrap}
                             cb-block = jpeg-read-block-444(img, mx * 8, my * 8, w, h, 1)
                             cb-dct = jpeg-dct-8x8(cb-block)
                             cb-q = jpeg-quantize(cb-dct, qt-chroma)
-                            prev-dc-cb = jpeg-encode-block(buf, cb-q, prev-dc-cb, 1, bit-acc, bit-cnt)
+                            buf-loc, prev-dc-cb, bit-acc, bit-cnt = jpeg-encode-block(buf-loc, cb-q, prev-dc-cb, 1, bit-acc, bit-cnt)
 
                             ; Cr block (full resolution)
                             #{overflow=wrap}
                             cr-block = jpeg-read-block-444(img, mx * 8, my * 8, w, h, 2)
                             cr-dct = jpeg-dct-8x8(cr-block)
                             cr-q = jpeg-quantize(cr-dct, qt-chroma)
-                            prev-dc-cr = jpeg-encode-block(buf, cr-q, prev-dc-cr, 1, bit-acc, bit-cnt)
+                            buf-loc, prev-dc-cr, bit-acc, bit-cnt = jpeg-encode-block(buf-loc, cr-q, prev-dc-cr, 1, bit-acc, bit-cnt)
                         }
 
                         -> {
@@ -3020,7 +3023,7 @@ jpeg-encode-scan = (buf []byte, img image, w i64, h i64, is-gray bool, subsampli
                                     block = jpeg-read-block(img, mx * 16 + bx * 8, my * 16 + by * 8, 0, w, h, 1)
                                     dct = jpeg-dct-8x8(block)
                                     q = jpeg-quantize(dct, qt-luma)
-                                    prev-dc-y = jpeg-encode-block(buf, q, prev-dc-y, 0, bit-acc, bit-cnt)
+                                    buf-loc, prev-dc-y, bit-acc, bit-cnt = jpeg-encode-block(buf-loc, q, prev-dc-y, 0, bit-acc, bit-cnt)
                                 }
                             }
 
@@ -3029,14 +3032,14 @@ jpeg-encode-scan = (buf []byte, img image, w i64, h i64, is-gray bool, subsampli
                             cb-block = jpeg-read-block-420(img, mx * 16, my * 16, w, h, 1)
                             cb-dct = jpeg-dct-8x8(cb-block)
                             cb-q = jpeg-quantize(cb-dct, qt-chroma)
-                            prev-dc-cb = jpeg-encode-block(buf, cb-q, prev-dc-cb, 1, bit-acc, bit-cnt)
+                            buf-loc, prev-dc-cb, bit-acc, bit-cnt = jpeg-encode-block(buf-loc, cb-q, prev-dc-cb, 1, bit-acc, bit-cnt)
 
                             ; Cr block (subsampled 16x16 -> 8x8)
                             #{overflow=wrap}
                             cr-block = jpeg-read-block-420(img, mx * 16, my * 16, w, h, 2)
                             cr-dct = jpeg-dct-8x8(cr-block)
                             cr-q = jpeg-quantize(cr-dct, qt-chroma)
-                            prev-dc-cr = jpeg-encode-block(buf, cr-q, prev-dc-cr, 1, bit-acc, bit-cnt)
+                            buf-loc, prev-dc-cr, bit-acc, bit-cnt = jpeg-encode-block(buf-loc, cr-q, prev-dc-cr, 1, bit-acc, bit-cnt)
                         }
                     }
                 }
@@ -3048,16 +3051,16 @@ jpeg-encode-scan = (buf []byte, img image, w i64, h i64, is-gray bool, subsampli
     {
         bit-cnt > 0 -> {
             byte = (bit-acc << (8 - bit-cnt)) & 255
-            buf.push(byte)
+            buf-loc.push(byte)
             {
                 byte == 255 -> {
-                    buf.push(0)
+                    buf-loc.push(0)
                 }
             }
             bit-acc = 0
             bit-cnt = 0
         }
-    }
+    }    buf-out = buf-loc
 }
 
 ; jpeg-read-block: read an 8x8 block from image, return as f64 array
@@ -3118,16 +3121,44 @@ jpeg-read-block = (img image, ox i64, oy i64, band i64, w i64, h i64, mode i64) 
                 mode == 0 -> {
 
                     ; Grayscale: read directly
+                    ; v0.4.95: 索引读恒 ?T、裸算术恒 ?T —— 全部显式解包为 plain 再运算
                     #{overflow=wrap}
-                    v = img.data[sy * w + sx]
+                    si0 = sy * w: {
+                        ok -> it
+
+                        -> _
+                    }
 
                     #{overflow=wrap}
-                    block[y * 8 + x]: {
-                        ok -> it = (v - 128.0): {
-                            ok -> it
+                    si0 = si0 + sx: {
+                        ok -> it
 
-                            -> 0.0
-                        }
+                        -> _
+                    }
+                    v = img.data[si0]: {
+                        ok -> it
+
+                        -> 0x00
+                    }
+                    vu8 u8 = v
+                    vi64 i64 = vu8
+                    vf = vi64.to-f64()
+
+                    #{overflow=wrap}
+                    #{overflow=wrap}
+                    bi = y * 8: {
+                        ok -> it
+
+                        -> _
+                    }
+                    #{overflow=wrap}
+                    bi1 = bi + x: {
+                        ok -> it
+
+                        -> _
+                    }
+                    block[bi1]: {
+                        ok -> it = vf - 128.0
 
                         -> _
                     }
@@ -3136,19 +3167,80 @@ jpeg-read-block = (img image, ox i64, oy i64, band i64, w i64, h i64, mode i64) 
                 -> {
 
                     ; RGB: extract Y component
+                    ; v0.4.95: 索引读恒 ?T、f64 算术必须两边同为 f64（f64*i64 返回 nil）
+                    ; —— 索引显式解包，byte 显式转 u8 再宽化 i64 后 to-f64() 进浮点运算
                     #{overflow=wrap}
-                    idx = (sy * w + sx) * img.bands
-                    r = img.data[idx]
+                    idx = (sy * w + sx) * img.bands: {
+                        ok -> it
+
+                        -> _
+                    }
+                    r = img.data[idx]: {
+                        ok -> it
+
+                        -> 0x00
+                    }
+                    ri i64 = r
+                    rf = ri.to-f64()
 
                     #{overflow=wrap}
-                    g = img.data[idx + 1]
+                    idx1 = idx + 1: {
+                        ok -> it
+
+                        -> _
+                    }
+                    g = img.data[idx1]: {
+                        ok -> it
+
+                        -> 0x00
+                    }
 
                     #{overflow=wrap}
-                    b = img.data[idx + 2]
-                    y-val = 0.299 * r + 0.587 * g + 0.114 * b
+                    idx2 = idx + 2: {
+                        ok -> it
+
+                        -> _
+                    }
+                    b = img.data[idx2]: {
+                        ok -> it
+
+                        -> 0x00
+                    }
+                    ; byte 显式转 u8(计划中 byte 将改 u8), 再宽化 i64 后 to-f64()
+                    ru8 u8 = r
+                    gu8 u8 = g
+                    bu8 u8 = b
+                    ri64 i64 = ru8
+                    gi64 i64 = gu8
+                    bi64 i64 = bu8
+                    rf = ri64.to-f64()
+                    gf = gi64.to-f64()
+                    bf = bi64.to-f64()
 
                     #{overflow=wrap}
-                    block[y * 8 + x]: {
+                    y1 f64 = 0.299 * rf
+
+                    #{overflow=wrap}
+                    y2 f64 = y1 + 0.587 * gf
+
+                    #{overflow=wrap}
+                    y-val f64 = y2 + 0.114 * bf
+
+
+                    #{overflow=wrap}
+                    #{overflow=wrap}
+                    bi = y * 8: {
+                        ok -> it
+
+                        -> _
+                    }
+                    #{overflow=wrap}
+                    bi1 = bi + x: {
+                        ok -> it
+
+                        -> _
+                    }
+                    block[bi1]: {
                         ok -> it = y-val - 128.0
 
                         -> _
@@ -3234,7 +3326,19 @@ jpeg-read-block-420 = (img image, ox i64, oy i64, w i64, h i64, cbcr i64) (block
             }
 
             #{overflow=wrap}
-            block[y * 8 + x]: {
+            #{overflow=wrap}
+            bi = y * 8: {
+                ok -> it
+
+                -> _
+            }
+            #{overflow=wrap}
+            bi1 = bi + x: {
+                ok -> it
+
+                -> _
+            }
+            block[bi1]: {
                 ok -> it = sum / 4.0
 
                 -> _
@@ -3301,7 +3405,19 @@ jpeg-read-block-444 = (img image, ox i64, oy i64, w i64, h i64, cbcr i64) (block
 
                     ; Cb = -0.168736*R - 0.331264*G + 0.5*B
                     #{overflow=wrap}
-                    block[y * 8 + x]: {
+                    #{overflow=wrap}
+                    bi = y * 8: {
+                        ok -> it
+
+                        -> _
+                    }
+                    #{overflow=wrap}
+                    bi1 = bi + x: {
+                        ok -> it
+
+                        -> _
+                    }
+                    block[bi1]: {
                         ok -> it = -0.168736 * r - 0.331264 * g + 0.5 * b
 
                         -> _
@@ -3312,7 +3428,19 @@ jpeg-read-block-444 = (img image, ox i64, oy i64, w i64, h i64, cbcr i64) (block
 
                     ; Cr = 0.5*R - 0.418688*G - 0.081312*B
                     #{overflow=wrap}
-                    block[y * 8 + x]: {
+                    #{overflow=wrap}
+                    bi = y * 8: {
+                        ok -> it
+
+                        -> _
+                    }
+                    #{overflow=wrap}
+                    bi1 = bi + x: {
+                        ok -> it
+
+                        -> _
+                    }
+                    block[bi1]: {
                         ok -> it = 0.5 * r - 0.418688 * g - 0.081312 * b
 
                         -> _
@@ -3359,7 +3487,19 @@ jpeg-dct-8x8 = (block [64]f64) (out [64]f64) {
             }
 
             #{overflow=wrap}
-            out[v * 8 + u]: {
+            #{overflow=wrap}
+            bu = v * 8: {
+                ok -> it
+
+                -> _
+            }
+            #{overflow=wrap}
+            bu1 = bu + u: {
+                ok -> it
+
+                -> _
+            }
+            out[bu1]: {
                 ok -> it = 0.25 * cu * cv * sum
 
                 -> _
@@ -3425,8 +3565,9 @@ jpeg-quantize = (dct [64]f64, qt []byte) (q [64]f64) {
 ; table-id i64: Huffman table ID (0=luma, 1=chroma)
 ; bit-acc i64: bit accumulator
 ; bit-cnt i64: bit count
-; returns new-prev-dc i64 (acc and cnt are modified in-place via reference parameters)
-jpeg-encode-block = (buf []byte, q [64]f64, prev-dc i64, table-id i64, acc i64, cnt i64) (new-prev-dc i64) {
+; returns new-prev-dc i64, acc-out i64, cnt-out i64
+jpeg-encode-block = (buf []byte, q [64]f64, prev-dc i64, table-id i64, acc i64, cnt i64) (new-prev-dc i64, buf-out []byte, acc-out i64, cnt-out i64) {
+    buf-out = buf
 
     ; Zigzag scan
     zigzag-vals = [
@@ -3480,10 +3621,10 @@ jpeg-encode-block = (buf []byte, q [64]f64, prev-dc i64, table-id i64, acc i64, 
     new-prev-dc = dc-val
 
     ; Encode DC
-    jpeg-encode-dc(buf, dc-diff, table-id, acc, cnt)
+    buf-out, acc-out, cnt-out = jpeg-encode-dc(buf-out, dc-diff, table-id, acc, cnt)
 
     ; Encode AC coefficients (1..63 in zigzag order)
-    jpeg-encode-ac(buf, zigzag-vals, table-id, acc, cnt)
+    buf-out, acc-out, cnt-out = jpeg-encode-ac(buf-out, zigzag-vals, table-id, acc-out, cnt-out)
 }
 
 ; jpeg-encode-dc: encode DC differential value
@@ -3493,7 +3634,10 @@ jpeg-encode-block = (buf []byte, q [64]f64, prev-dc i64, table-id i64, acc i64, 
 ; bit-acc i64: bit accumulator
 ; bit-cnt i64: bit count
 ; returns acc i64, cnt i64
-jpeg-encode-dc = (buf []byte, dc-diff i64, table-id i64, acc i64, cnt i64) {
+jpeg-encode-dc = (buf []byte, dc-diff i64, table-id i64, acc i64, cnt i64) (buf-out []byte, acc-out i64, cnt-out i64) {
+    buf-out = buf
+    acc-out = acc
+    cnt-out = cnt
 
     ; Determine magnitude category
     mag = 0
@@ -3533,7 +3677,7 @@ jpeg-encode-dc = (buf []byte, dc-diff i64, table-id i64, acc i64, cnt i64) {
     code, code-len = jpeg-huffman-lookup-dc(mag, table-id)
 
     ; Write Huffman code
-    jpeg-bit-write(buf, acc, cnt, code, code-len)
+    buf-out, acc-out, cnt-out = jpeg-bit-write(buf-out, acc, cnt, code, code-len)
 
     ; Write additional bits for the value
     mag > 0 -> {
@@ -3543,7 +3687,7 @@ jpeg-encode-dc = (buf []byte, dc-diff i64, table-id i64, acc i64, cnt i64) {
             #{overflow=wrap}
             bits = dc-diff + (1 << mag) - 1
         }
-        jpeg-bit-write(buf, acc, cnt, bits, mag)
+        buf-out, acc-out, cnt-out = jpeg-bit-write(buf-out, acc-out, cnt-out, bits, mag)
     }
 }
 
@@ -3554,7 +3698,10 @@ jpeg-encode-dc = (buf []byte, dc-diff i64, table-id i64, acc i64, cnt i64) {
 ; bit-acc i64: bit accumulator
 ; bit-cnt i64: bit count
 ; returns acc i64, cnt i64
-jpeg-encode-ac = (buf []byte, zz [64]f64, table-id i64, acc i64, cnt i64) {
+jpeg-encode-ac = (buf []byte, zz [64]f64, table-id i64, acc i64, cnt i64) (buf-out []byte, acc-out i64, cnt-out i64) {
+    buf-out = buf
+    acc-out = acc
+    cnt-out = cnt
 
     ; Run-length encoding
     zrun = 0
@@ -3588,7 +3735,7 @@ jpeg-encode-ac = (buf []byte, zz [64]f64, table-id i64, acc i64, cnt i64) {
 
                     ; ZRL code (0xF0)
                     code, code-len = jpeg-huffman-lookup-ac(240, table-id)
-                    jpeg-bit-write(buf, acc, cnt, code, code-len)
+                    buf-out, acc-out, cnt-out = jpeg-bit-write(buf-out, acc-out, cnt-out, code, code-len)
 
                     #{overflow=wrap}
                     zrun = zrun - 16: {
@@ -3626,7 +3773,7 @@ jpeg-encode-ac = (buf []byte, zz [64]f64, table-id i64, acc i64, cnt i64) {
                 sym i64 = zrun << 4
                 sym = sym | mag
                 code, code-len = jpeg-huffman-lookup-ac(sym, table-id)
-                jpeg-bit-write(buf, acc, cnt, code, code-len)
+                buf-out, acc-out, cnt-out = jpeg-bit-write(buf-out, acc-out, cnt-out, code, code-len)
 
                 ; Write additional bits
                 bits = val
@@ -3635,7 +3782,7 @@ jpeg-encode-ac = (buf []byte, zz [64]f64, table-id i64, acc i64, cnt i64) {
                     #{overflow=wrap}
                     bits = val + (1 << mag) - 1
                 }
-                jpeg-bit-write(buf, acc, cnt, bits, mag)
+                buf-out, acc-out, cnt-out = jpeg-bit-write(buf-out, acc-out, cnt-out, bits, mag)
                 zrun = 0
             }
         }
@@ -3644,7 +3791,7 @@ jpeg-encode-ac = (buf []byte, zz [64]f64, table-id i64, acc i64, cnt i64) {
     ; If remaining are all zeros, write EOB
     zrun > 0 -> {
         code, code-len = jpeg-huffman-lookup-ac(0, table-id)
-        jpeg-bit-write(buf, acc, cnt, code, code-len)
+        buf-out, acc-out, cnt-out = jpeg-bit-write(buf-out, acc-out, cnt-out, code, code-len)
     }
 }
 

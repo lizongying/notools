@@ -13,7 +13,7 @@ notools 倉庫內含一個**純 Nolang 實現的自主 LLM 智能體 CLI**（`no
 - **多輪會話記憶** — 歷史依字元預算裁剪上下文；會話可儲存/恢復至 `~/.noagent/sessions/`
 - **多 provider 配置** — CLI flag > 環境變量 > `~/.noagent/config.json` > 內建預設，支援多 provider profile
 - **審批門控** — `run-shell` / `write-file` / `edit-file` 執行前需確認（`--yes` 跳過）；寫/編輯路徑收斂於 cwd 內，拒絕 `..` 路徑逃逸
-- **純標準庫傳輸與 JSON** — raw-TLS HTTP 客戶端 + 位元組級 JSON 掃描器（`jsonx`），規避 std `http.get` 16KB 上限與 std json 執行期脆弱性
+- **純標準庫傳輸與 JSON** — 基於 std `net/http` 的 POST 與 SSE 增量串流 + 位元組級 JSON 掃描器（`jsonx`），規避 std json 執行期脆弱性
 
 ## 主要命令
 
@@ -90,7 +90,6 @@ noagent --session demo
 |------|------|
 | `main.no` | CLI 入口、子命令分發、flag 解析 |
 | `src/config.no` | 配置載入 + provider profile |
-| `src/httpclient.no` | raw-TLS POST（完整 body + 增量串流） |
 | `src/jsonx.no` | 位元組級 JSON builder/parser（跳脫、get-path、陣列迭代） |
 | `src/messages.no` | 訊息歷史、上下文裁剪、JSON 序列化 |
 | `src/tools.no` | 工具註冊表 + OpenAI function schema |

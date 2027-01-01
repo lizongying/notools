@@ -115,7 +115,7 @@ c = err.errno-to-code(errno); Convert C errno to error code
 yes = e.is(code.io); Check error code (method)
 msg = e.msg(); Get error message (method)
 c = e.code(); Get error code (method)
-s = e.format(); Format as string (method)
+s = e.pretty(); Format as string (method)
 ```
 
 ### bool — Boolean Type
@@ -140,20 +140,31 @@ leave {
 
 ### async — Async Coroutine and Cancellation Primitives
 
-Nolang provides a cooperative, single-threaded, stackless async coroutine model:
+Nolang provides a cooperative, single-threaded, stackless async coroutine model.
+A group only accepts **anonymous** `co`; results travel through channels, never
+through a result binding or a task handle:
 
 ```no
-; Spawn coroutines in a group; results are values, not task handles
+ch chan[i64] = with-cap(2)
 awy {
-    r = co worker(args)
+    co worker(ch, args)   ; existing function
+    co { ch <- 7 }        ; inline block
 }
+; read results from ch
 
 ; Cooperative self-cancellation check (call inside a coroutine body)
-yes = async.cancelled(); Returns true if current task has been cancelled
+yes = it.cancelled()      ; in-group form; async.cancelled() is equivalent
 ```
 
-The old hand-written handle form (`run` / `awy <handle>` / `async.cancel(h)`) has
-been removed: `run` is no longer a keyword and no surface handle is exposed.
+`co <name> ...` is disabled (`c0nm1a1a`); the `coroutine(...)` config struct was
+deleted. Per-task timeout is now `#{timeout = <ms>}`, a line annotation above a
+`co` or `pr` statement; the deadline is written at that spawn and observed
+cooperatively via `it.cancelled()` / `async.cancelled()`. `co` writes a task
+field; `pr` writes the forked child's process-local deadline (the parent only
+holds a pid). The old hand-written handle form (`run` / `awy <handle>` /
+`async.cancel(h)`) was removed too: `run` is no longer a keyword and no surface
+handle is exposed. The group tail only awaits — the old `cancel-on-leave`
+config was removed because it dropped tasks that had not been scheduled yet.
 
 > **Note:** Cancellation is cooperative, not preemptive. Long blocking calls (e.g. network requests) cannot be force-interrupted. The task stops at the next cooperative checkpoint (`cancelled()` call or next event loop scheduling).
 
@@ -167,7 +178,7 @@ s str = with-cap(256); Pre-allocate 256-byte str (len=0)
 v []i64 = with-cap(100); Pre-allocate 100-element slice (len=0)
 s str = with-len(10); str with length 10
 v []i64 = with-len(100); slice with length 100
-v []i64 = with-cap-len(200, 100); capacity 200, length 100
+v []i64 = with-len-cap(100, 200); capacity 200, length 100
 
 ; Also available as methods on str/vec:
 s = ''.with-cap(256)

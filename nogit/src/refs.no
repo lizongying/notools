@@ -183,29 +183,23 @@ read-ref-depth = (git-dir str, name str, depth i64) (o ?oid) {
 ; git-dir str, name str (e.g. "HEAD")
 ; returns target ?str (nil if absent or not a symbolic ref)
 read-symbolic-ref = (git-dir str, name str) (target ?str) {
-    target = nil
-    content str
-    found = false
-    content-opt = read-loose-ref(git-dir, name)
-    content-opt: {
-        ok -> {
-            content = it
-            found = true
-        }
-
-        nil -> {
-        }
-
-        err -> {
-        }
+    content str = ''
+    ; v0.4.95: ?= 在 nil/err 时直接以 nil 返回，等价旧的 found 标志跳过逻辑；
+    ; 也避开了同一 subject 两次 match 的 codegen 串槽问题
+    content ?= read-loose-ref(git-dir, name)
+    content = util.trim-newline(content)
+    ; 条件先落 bool 局部、臂内只操作局部、?str 返回参数在顶层赋值——
+    ; 避开「方法调用条件 + 臂内 ?str 参数赋值」的 codegen 串槽
+    is-sym = content.starts-with('ref: ')
+    t = ''
+    is-sym -> {
+        ; str-range 返回 plain str, 直接赋值(不能对 plain 做 ok/nil match, 会静默返回空)
+        t = util.str-range(content, 5, content.len-bytes())
+        t = util.trim-newline(t)
     }
-    found -> {
-        content = util.trim-newline(content)
-        content.starts-with('ref: ') -> {
-            target = util.str-range(content, 5, content.len-bytes())
-            target = util.trim-newline(target)
-        }
-    }
+    ! is-sym -> return
+    target = t - ''
+}
 }
 
 ; write-ref: write a loose ref (oid value)

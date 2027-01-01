@@ -170,7 +170,7 @@ gauss-blur = (img image, sigma i64) (out image) {
             ksq = 0
         }
     }
-    kernel str = with-len(ksq)
+    kernel []i64 = with-len(ksq)
 
     #{overflow=wrap}
     two-sigma2 = 2 * sigma * sigma / 100
@@ -220,7 +220,11 @@ gauss-blur = (img image, sigma i64) (out image) {
             }
 
             #{overflow=wrap}
-            kernel = set-byte-at(kernel, ky * ksize + kx, val)
+            kernel[ky * ksize + kx]: {
+                ok -> it = val
+
+                -> _
+            }
 
             #{overflow=wrap}
             sum = sum + val: {
@@ -268,7 +272,7 @@ box-blur = (img image, radius i64) (out image) {
             ksq = 0
         }
     }
-    kernel str = with-len(ksq)
+    kernel []i64 = with-len(ksq)
 
     n = 0
     ksize * ksize: {
@@ -281,7 +285,11 @@ box-blur = (img image, radius i64) (out image) {
         }
     }
     i <- [0..n): {
-        kernel = set-byte-at(kernel, i, 1)
+        kernel[i]: {
+            ok -> it = 1
+
+            -> _
+        }
     }
     out = filter.convolve(img, kernel, ksize, n, 0)
 }
@@ -509,7 +517,7 @@ median = (img image, radius i64) (out image) {
                                 sy = img.height - 1
                             }
                         }
-                        buf = set-byte-at(buf, cnt, image.get-pixel(img, sx, sy, b))
+                        buf = set-byte-at(buf, cnt, i64-to-byte(image.get-pixel(img, sx, sy, b)))
 
                         #{overflow=wrap}
                         cnt = cnt + 1: {
@@ -780,7 +788,7 @@ gauss-blur-separable = (img image, sigma i64) (out image) {
         }
     }
 
-    kernel str = with-len(ksize)
+    kernel []i64 = with-len(ksize)
 
     two-sigma2 = 0
     2 * sigma * sigma / 100: {
@@ -806,7 +814,11 @@ gauss-blur-separable = (img image, sigma i64) (out image) {
         x = r2 * 100 / (two-sigma2 * 100)
         {
             x > 50 -> {
-                kernel = set-byte-at(kernel, i, 0)
+                kernel[i]: {
+                    ok -> it = 0
+
+                    -> _
+                }
             }
 
             -> {
@@ -827,12 +839,27 @@ gauss-blur-separable = (img image, sigma i64) (out image) {
                     term > 0 && term < 2 -> break
                 }
                 val < 0 -> val = 0
-                kernel = set-byte-at(kernel, i, val)
+                kernel[i]: {
+                    ok -> it = val
+
+                    -> _
+                }
             }
         }
 
         #{overflow=wrap}
-        sum = sum + kernel[i]
+        kv = kernel[i]: {
+            ok -> it
+
+            nil -> 0
+
+            err -> 0
+        }
+        sum = sum + kv: {
+            ok -> it
+
+            -> _
+        }
     }
     sum == 0 -> sum = 1
 
@@ -858,7 +885,12 @@ gauss-blur-separable = (img image, sigma i64) (out image) {
                     }
 
                     #{overflow=wrap}
-                    acc = acc + image.get-pixel(img, sx, y, b) * kernel[k]
+                    kv2 = kernel[k]: {
+                        ok -> it
+
+                        -> 0
+                    }
+                    acc = acc + image.get-pixel(img, sx, y, b) * kv2
                 }
 
                 #{overflow=wrap}
@@ -889,7 +921,12 @@ gauss-blur-separable = (img image, sigma i64) (out image) {
                     }
 
                     #{overflow=wrap}
-                    acc = acc + image.get-pixel(tmp, x, sy, b) * kernel[k]
+                    kv3 = kernel[k]: {
+                        ok -> it
+
+                        -> 0
+                    }
+                    acc = acc + image.get-pixel(tmp, x, sy, b) * kv3
                 }
 
                 #{overflow=wrap}
@@ -1214,9 +1251,15 @@ vignette = (img image, strength i64) (out image) {
     }
 }
 
-; set-byte-at: replacement for std str.set-byte. The std body concatenates
-; []byte slices, which v0.4.37 lowers to invalid LLVM IR; write through a
-; []byte buffer with a place-match index store instead.
+i64-to-byte = (v i64) (out byte) {
+    bs []byte = v.to-bytes-le()
+    out = bs[0]: {
+        ok -> it
+
+        -> 0
+    }
+}
+
 set-byte-at = (s str, i i64, b byte) (out str) {
     bs []byte = s.to-bytes()
     bs[i]: {

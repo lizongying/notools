@@ -133,7 +133,7 @@ cp noagent/dist/noagent /usr/local/bin/noagent
 
 ### 预编 AST 包（作为 Nolang 依赖）
 
-每个 Release 都为全部 8 个子项目发布与平台无关的 `<name>-ast.zip`（需 Nolang v0.4.90+）：`notools-ast.zip`、`nogit-ast.zip`、`noimg-ast.zip`、`nojq-ast.zip`、`nouv-ast.zip`、`nonpm-ast.zip`、`noagent-ast.zip`、`nosync-ast.zip`；8 个子项目同时都发布 6 平台二进制。
+每个 Release 都为全部 8 个子项目发布与平台无关的 `<name>-ast.zip`（需 Nolang v0.4.96+）：`notools-ast.zip`、`nogit-ast.zip`、`noimg-ast.zip`、`nojq-ast.zip`、`nouv-ast.zip`、`nonpm-ast.zip`、`noagent-ast.zip`、`nosync-ast.zip`；8 个子项目同时都发布 6 平台二进制。
 
 ```bash
 no add nogit:v0.1.41@github.com/lizongying/notools
@@ -141,7 +141,6 @@ no add nogit:v0.1.41@github.com/lizongying/notools
 
 ```nolang
 # nogit/src/remote
-# nogit/src/httpclient
 ```
 
 ## 工具列表
@@ -759,7 +758,7 @@ notools 仓库内含一个**纯 Nolang 实现的自主 LLM 智能体 CLI**（`no
 - **多轮会话记忆** — 历史按字符预算裁剪上下文，会话可保存/恢复到 `~/.noagent/sessions/`
 - **多 provider 配置** — CLI flag > 环境变量 > `~/.noagent/config.json` > 内置默认，支持多 provider profile
 - **审批门控** — run-shell / write-file / edit-file 执行前需确认（`--yes` 跳过）；写/编辑路径收敛在 cwd 内，拒绝 `..` 路径逃逸
-- **纯标准库传输与 JSON** — raw-TLS HTTP 客户端 + 字节级 JSON 扫描器，规避 std `http.get` 16KB 上限与 std json 运行时脆弱性
+- **纯标准库传输与 JSON** — 基于 std `net/http` 的 POST 与 SSE 增量串流 + 字节级 JSON 扫描器（`jsonx`），规避 std json 运行时脆弱性
 
 ### 主要命令
 
@@ -869,7 +868,7 @@ notools/
 │   └── src/             # 依赖解析/安装/锁文件/发布等模块
 ├── noagent/             # 纯 Nolang 自主 LLM 智能体 CLI（独立子项目）
 │   ├── main.no          # noagent CLI 入口 + 子命令分发 + REPL
-│   └── src/             # config/httpclient/jsonx/messages/tools/toolexec/approval/provider/stream/agent/session 等模块
+│   └── src/             # config/jsonx/messages/tools/toolexec/approval/provider/stream/agent/session 等模块
 └── package.jsonc        # 项目配置
 ```
 

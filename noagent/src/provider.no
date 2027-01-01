@@ -2,16 +2,15 @@
 ;
 ; Responsibilities:
 ;   - build-request   assemble the JSON body by hand (single-binary concat)
-;   - complete        POST via httpclient and return the parsed assistant turn
+;   - complete        POST via std net/http and return the parsed assistant turn
 ;   - parse-response  PURE: turn a response body string into an assistant
 ;                     message + finish_reason, so tests can feed fixtures with
 ;                     no network (CI never connects out).
-;   - streaming       TRUE incremental SSE: httpclient.stream-next hands over
+;   - streaming       TRUE incremental SSE: std http.stream-next hands over
 ;                     freshly-arrived bytes, stream-feed parses complete lines
 ;                     as they land and renders content deltas live.
 
 # noagent/src/config
-# noagent/src/httpclient
 # noagent/src/jsonx
 # noagent/src/messages
 # noagent/src/stream
@@ -19,6 +18,7 @@
 
 ACCEPT-JSON = 'application/json'
 ACCEPT-SSE = 'text/event-stream'
+USER-AGENT = 'noagent/0.1.0'
 BASE-RETRY-DELAY = 400; ms; doubled each retry (exponential backoff)
 
 ; retryable — should a NON-streaming attempt be retried? true on transport
@@ -82,12 +82,27 @@ complete = (cfg config.config, msgs []messages.message, tools-json str) (resp me
     status = 0
     resp-body = ''
     posted = false
+    out ?http.response = nil
 
     #{overflow=wrap}
     tries = cfg.max-retries + 1
     delay-ms = BASE-RETRY-DELAY
     a <- [0..tries): {
-        status, resp-body, posted = httpclient.http-post(url, cfg.api-key, body, ACCEPT-JSON)
+        out = http.post-json(url, body, cfg.api-key, ACCEPT-JSON, USER-AGENT)
+        status = 0
+        resp-body = ''
+        posted = false
+        out: {
+            ok -> {
+                status = it.status-code
+                resp-body = it.body
+                posted = true
+            }
+
+            err -> eprint('noagent: ' - it.msg())
+
+            nil -> _
+        }
         can-retry = retryable(status, posted)
         ! can-retry -> break
         a < cfg.max-retries -> {
@@ -400,7 +415,8 @@ process-sse-line = (line str) {
                                 }
 
                                 ok -> {
-                                    idx = stream.tc-index(it)
+                                    tc = it
+                                    idx = stream.tc-index(tc)
                                     ; A-9a: clamp a negative index (would write
                                     ; before the slot vec) and a pathological
                                     ; huge one (would grow the vec unbounded).
@@ -436,11 +452,11 @@ process-sse-line = (line str) {
                                         }
                                         set-slots(sn)
                                     }
-                                    id = stream.tc-id(it)
+                                    id = stream.tc-id(tc)
                                     id != '' -> slot-put-id(idx, id)
-                                    nm = stream.tc-name(it)
+                                    nm = stream.tc-name(tc)
                                     nm != '' -> slot-put-name(idx, nm)
-                                    ag = stream.tc-args(it)
+                                    ag = stream.tc-args(tc)
 
                                     #{overflow=wrap}
                                     ag != '' -> slot-append-args(idx, ag)
@@ -562,7 +578,7 @@ stream-pack = () (resp messages.message, finish str) {
 ; ═══════════════════════════════════════════════
 ; complete-stream — send a stream:true request and reassemble the SSE body
 ; into one assistant turn. Bytes are consumed incrementally via
-; httpclient.stream-next; content deltas render live as each frame parses.
+; std http.stream-next; content deltas render live as each frame parses.
 ; The caller must NOT reprint resp.content in this mode.
 ; ═══════════════════════════════════════════════
 
@@ -577,12 +593,26 @@ complete-stream = (cfg config.config, msgs []messages.message, tools-json str) (
 
     status = 0
     opened = false
+    out ?http.response = nil
 
     #{overflow=wrap}
     tries = cfg.max-retries + 1
     delay-ms = BASE-RETRY-DELAY
     a <- [0..tries): {
-        status, opened = httpclient.stream-open(url, cfg.api-key, body, ACCEPT-SSE)
+        r = http.json-request(url, body, cfg.api-key, ACCEPT-SSE, USER-AGENT)
+        out = http.stream-open(r)
+        status = 0
+        opened = false
+        out: {
+            ok -> {
+                status = it.status-code
+                opened = true
+            }
+
+            err -> eprint('noagent: ' - it.msg())
+
+            nil -> _
+        }
         opened -> break
         a < cfg.max-retries -> {
             eprint('noagent: connect failed; retrying')
@@ -606,7 +636,14 @@ complete-stream = (cfg config.config, msgs []messages.message, tools-json str) (
     DO-RENDER = true
     stream-done = false
     !! {
-        data, closed = httpclient.stream-next()
+        chunk = http.stream-next()
+        data = ''
+        closed = false
+        chunk: {
+            ok -> data = it
+
+            -> closed = true
+        }
         stream-feed(data)
         GOT-DONE -> {
             stream-done = true
@@ -622,7 +659,7 @@ complete-stream = (cfg config.config, msgs []messages.message, tools-json str) (
     ; flush a trailing line that arrived without its final '\n'
     PART-OFF < PART.len() -> process-sse-line(part-to-str(PART-OFF, PART.len()))
     io.out('\n')
-    httpclient.stream-close()
+    http.stream-close()
 
     ; A-8: closed before [DONE] with no finish_reason means the answer was
     ; truncated — fail instead of returning a partial reply with ok=true.

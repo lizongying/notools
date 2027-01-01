@@ -203,7 +203,7 @@ x i8 = a + 100 #{overflow=wrap}
 ```no
 #{fmt-skip}
 ; ✗ prefix: same line, in front -> compile error
-#{overflow = wrap} x i8 = a + 100
+#{overflow=wrap} x i8 = a + 100
 ```
 
 Two consequences that are easy to miss:
@@ -245,13 +245,15 @@ is a compile error, not harmless redundancy. `#{overflow}` is the one restricted
 > upward through enclosing blocks, and `no fmt` / `no vet` / codegen rarely agree (they already
 > diverge today). It also does **not** change the type — the result stays `?T` — so a block-level
 > `wrap` merely turns "overflow → `err`" into a silent wrong value.
-> One line, one annotation; `no fmt --fix=overflow` and the LSP quick fixes emit exactly that form.
+> One line, one annotation; the LSP quick fixes emit exactly that form.
 > Writing it on a function head / block head is illegal. ⚠️ Current hole: a function-head annotation
 > still makes `no vet` skip the whole function (codegen keeps `err`), and a block-head one silences
 > `no vet` by downward inheritance. None of the three readers honour it for compilation — a `for`-head
 > annotation and its absence produce byte-identical `15w45dqk` errors, so L1/L2 `overflow` is pure
-> lint shadow. `no fmt --fix=overflow` therefore pushes it down: it strips the scope-level line and
-> re-emits one L3 annotation per statement the checker actually reports.
+> lint shadow. Existing scope-level annotations were pushed down by a one-off migration (the old
+> `no fmt --fix=overflow` was removed: the overflow mode is the author's semantic decision, not
+> something a formatter may choose): it stripped the scope-level line and re-emitted one L3
+> annotation per statement the checker actually reports.
 
 Full rules, the key×level matrix and the measured gaps: `docs/docs/lang/annotation-scope.md`.
 
@@ -376,7 +378,7 @@ val i8 = 100
 If an annotation is not followed by a declaration, it remains a standalone `AnnotationStatement`.
 ## Integer Arithmetic Overflow (`#{overflow}`)
 
-Nolang never panics. The following **integer arithmetic** operations control overflow behavior via the `#{overflow = ...}` annotation:
+Nolang never panics. The following **integer arithmetic** operations control overflow behavior via the `#{overflow=...}` annotation:
 
 - **Signed and unsigned `+ - *`** — applies whenever both operands are integers (incl. `int` literals).
 - **Signed `/`** — only `INT_MIN / -1` overflows (unsigned division `a/b ≤ a` never overflows, so it is not covered).
@@ -388,7 +390,7 @@ The default (unannotated) behavior returns `option<int>`. Overflow yields `err`;
 - **`?=` propagation** (requires an option result param);
 - **In-place capture**: bind with `=` to a **new** variable (it infers `?T`), or explicitly declare `?T` (e.g. `x ?i64 = a + b`);
 - **`_ = expr` explicit discard** (the expression is still evaluated on the safe path; the error is ignored too);
-- **An annotation**: `#{overflow = wrap}` / `clamp0` / `min` / `max` / `saturate` (or a type-prefixed form such as `u8-max`, `i8-min`).
+- **An annotation**: `#{overflow=wrap}` / `clamp0` / `min` / `max` / `saturate` (or a type-prefixed form such as `u8-max`, `i8-min`).
 
 Only when none of the four is present does the compiler report an error (`ovfhndld`).
 
@@ -398,17 +400,17 @@ Only when none of the four is present does the compiler report an error (`ovfhnd
 
 Modes (all return plain `int`):
 
-- **`#{overflow = wrap}`** → silent two's-complement wrap. Use for hashing, crypto, counters.
-- **`#{overflow = clamp0}`** → on overflow the result is `0`. Use when a value must never go negative.
-- **`#{overflow = min}`** → clamp to the type's minimum. Use for lower-bound guards.
-- **`#{overflow = max}`** → clamp to the type's maximum. Use for capacity caps / saturating accumulation.
-- **`#{overflow = saturate}`** → over-flow → max, under-flow → min.
+- **`#{overflow=wrap}`** → silent two's-complement wrap. Use for hashing, crypto, counters.
+- **`#{overflow=clamp0}`** → on overflow the result is `0`. Use when a value must never go negative.
+- **`#{overflow=min}`** → clamp to the type's minimum. Use for lower-bound guards.
+- **`#{overflow=max}`** → clamp to the type's maximum. Use for capacity caps / saturating accumulation.
+- **`#{overflow=saturate}`** → over-flow → max, under-flow → min.
 
-All modes also support **type-prefixed forms** that pin the exact narrow-type bound, e.g. `#{overflow = u8-max}`, `#{overflow = i8-min}`, `#{overflow = u16-saturate}`.
+All modes also support **type-prefixed forms** that pin the exact narrow-type bound, e.g. `#{overflow=u8-max}`, `#{overflow=i8-min}`, `#{overflow=u16-saturate}`.
 
-Annotation granularity: `#{overflow = ...}` is a **line annotation** — it applies only to the statement immediately following it. That is the only fully supported form: both the runtime semantics (codegen) and the `ovfhndld` hard error honour it. ⚠️ **An annotation above a function definition no longer covers the function body**: it only makes the `ovf-int-default` lint skip the whole function, while unannotated operations inside the body still raise the `ovfhndld` hard error (measured to behave exactly like writing no annotation at all).
+Annotation granularity: `#{overflow=...}` is a **line annotation** — it applies only to the statement immediately following it. That is the only fully supported form: both the runtime semantics (codegen) and the `ovfhndld` hard error honour it. ⚠️ **An annotation above a function definition no longer covers the function body**: it only makes the `ovf-int-default` lint skip the whole function, while unannotated operations inside the body still raise the `ovfhndld` hard error (measured to behave exactly like writing no annotation at all).
 
-**LSP quick fix:** the language server (nolang-lsp) reports un-annotated integer arithmetic as an **error** (`nolang-overflow`, trace id `ovf-int-default`) and offers five code actions — **Add `#{overflow = wrap}`** / **`clamp0`** / **`min`** / **`max`** / **`saturate`** — that insert the annotation above the operation's enclosing statement at the matching indentation, switching the default `option<int>` result back to plain `int`. The command-line equivalent is `no fmt --fix=overflow`, which fixes a whole file or directory in place (`-w`), prints a diff (`-d`), or prints to stdout; it is precise (only lint-reported statements are touched) and idempotent.
+**LSP quick fix:** the language server (nolang-lsp) reports un-annotated integer arithmetic as an **error** (`nolang-overflow`, trace id `ovf-int-default`) and offers five code actions — **Add `#{overflow=wrap}`** / **`clamp0`** / **`min`** / **`max`** / **`saturate`** — that insert the annotation above the operation's enclosing statement at the matching indentation, switching the default `option<int>` result back to plain `int`. There is no command-line automatic fix for overflow: which overflow mode a statement uses is the author's semantic decision, so it must be chosen explicitly (via the LSP quick fix or by writing the annotation by hand).
 
 ```no
 sub-wrap = (a i64, b i64) (r i64) {
@@ -445,14 +447,27 @@ d: {
 }
 ```
 
-**Propagating overflow with `?=` (bare arithmetic):** `?=` works on any `option`-returning integer operation, not just function calls — so `v ?= a - b` auto-returns `err` on overflow without a temporary binding:
+**Propagating overflow with `?=` (bare arithmetic):** `?=` works on any `option`-returning integer operation, not just function calls — so `v ?= a - b` auto-returns `err` on overflow without a temporary binding. Consume it **at the use site** in the function that actually needs the value; do **not** wrap a single `a - b` in an external `sub-safe` / `ADD` / `div-checked` helper (extra call + result-slot writeback, and a `-> 0` arm hides `err`):
 
 ```no
-sub-safe = (a i64, b i64) (result ?i64) {
+; ✅ inside the function that combines the values (not a single-op wrapper)
+sum-safe = (a i64, b i64, c i64) (total ?i64) {
     v ?= a - b; under/over-flow → err auto-propagated; else v = inner i64
-    result = v
+    total ?= v + c
+}
+
+; ✅ inline fallback when overflow / divide-by-zero should be handled locally
+t = a / b: {
+    ok -> it
+
+    -> 0
 }
 ```
+
+> Arithmetic is target-typed: `t = a / b ?? 0` fails with `c0nlc003` because the plain target
+> takes the non-option path. Use `?=` to propagate, an inline match to fall back, or capture
+> first (`x = a / b`, then `t = x ?? 0`). `#{overflow=...}` line annotations likewise stay
+> inline at the statement — never above a helper definition.
 
 Notes:
 - The option payload word is `i64`; narrow results (`i8`/`i16`/`i32`) are sign-extended before storage and truncated back on unwrap.

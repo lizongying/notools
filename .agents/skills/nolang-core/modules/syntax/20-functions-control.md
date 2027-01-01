@@ -140,10 +140,19 @@ The same holds for `?str`: the unwrapped string gets its own buffer via `str_clo
 
 Use the `?=` operator to automatically unwrap an option or propagate the error to the caller.
 
-**Syntax:** `v ?= expr`
+**Syntax:** `v ?= expr` (or the bare form `?= expr`)
 
 - If `expr` returns `ok(value)`, `v` is assigned the unwrapped inner value (auto-unwrap).
 - If `expr` returns `nil` or `err`, the current function's option result param is set to the option value and `return` is executed (auto-propagate).
+- The **bare form** `?= expr` (no variable name on the left) evaluates `expr` and discards the `ok` payload; `nil` / `err` propagate by the same rules. Use it for fallible expressions whose success value is not needed (`a[i]`, `x + 1`, place writes). The RHS must **not** be a direct call expression: `?= f()` (also `?= obj.m()`, `?= (f())`) is a compile error (`[barcal01]`) because a call itself does not fail — an option return is an ordinary return value. Bind it (`x ?= f()`) or match it explicitly to propagate the returned option:
+
+```no
+validate = (a []i64) (result ?i64) {
+    ?= a[0]     ; out of bounds → result = err; return; success value discarded
+    ?= a[1]
+    result = a.len()
+}
+```
 
 **When the `?=` shorthand is available — either one of these is enough:**
 
@@ -318,75 +327,109 @@ ovf = (x i64) (r i64) {
 | `a ?T = expr` | same as `=` (explicit annotation; inner fallible subexpressions included) | no | same as above |
 | `_ = expr` | evaluates but discards both value and error (no error, no unused lint) | no | n/a |
 
+#### Option Coalescing (`?` / `??`) — Consume Inline, No Helper Functions
+
+**Recommended:** consume **every** fallible expression — safe indexing `v[i]`, integer
+arithmetic `+ - * / %` (overflow / divide-by-zero), and `?T` calls — **at the use site** with
+`?=` / `?` / `??` or an inline match. Do **not** wrap a single fallible expression in an
+external helper (`get` / `ADD` / `div-checked` / `div-or-zero` etc.): the extra call, borrowed
+result slot and option pack/unpack cost performance, while a `-> 0` fallback arm inside the
+helper hides `err` from the caller and defeats Nolang's safety goal.
+
+| Form | `ok(v)` | `nil` | `err(e)` | Result type | Use when |
+|---|---|---|---|---|---|
+| `a ?= expr` | `v` into `a` | propagates `nil` | propagates `err(e)` | `T` | failure should propagate upward |
+| `a ?= expr ? default` | `v` into `a` | `default` into `a` | propagates `err(e)` | `T` | `nil` has a meaningful default; real errors still propagate |
+| `a = expr ?? default` | `v` | `default` | `default` | `T` | explicitly decide that **both** `nil` and `err` fall back |
+| `a = expr: { ok -> it  -> default }` | `v` | `default` | `default` | `T` | fallback needs extra statements / logging |
+
+```no
+G = [11, 22]
+
+; ✅ safe indexing
+v ?= G[i]          ; propagate out-of-range err (has ?T result, or inside a block match)
+v ?= G[i] ? 0      ; nil → 0, err still propagates
+v = G[i] ?? 0      ; explicit "out of range / missing → 0" (equivalent to `-> 0`)
+v = G[i]: {        ; inline match when the fallback needs more than a value
+    ok -> it
+
+    -> 0
+}
+
+; ✅ arithmetic — same rule, no `ADD` / `div-or-zero` helper
+t ?= a + b         ; propagate overflow
+q ?= a / b         ; propagate divide-by-zero
+t = a / b: {       ; inline fallback for both overflow and divide-by-zero
+    ok -> it
+
+    -> 0
+}
+x = a / b          ; or capture into ?i64 first, then coalesce
+t = x ?? 0
+```
+
+> `?` fills **only `nil`**; `??` fills both `nil` and `err`. Safe indexing returns `err` on
+> out-of-range, so `v ?= G[i] ? 0` **still propagates** out-of-range; use `??` or an inline
+> match to fall back on `err`. `?` / `??` cannot nest (`c0nlc001`), and `a ?= value ?? 0` is
+> a type error (`c0nlc002`) because `??` leaves no `err` to propagate.
+>
+> **Measured caveat:** `v ?= f() ? c` with `?` directly on a `?T`-returning **call** writes `0`
+> on the success path (`v ?= G[i] ? c` and `v ?= x ? c` are fine). Capture first:
+> `x = f()`, then `v ?= x ? c`.
+>
+> **Arithmetic is target-typed:** because `v = a / b ?? 0` has a plain target, the arithmetic
+> takes the non-option path and `??` reports `c0nlc003` (same for `v ?= a / b ? 5`). Use
+> `t ?= a + b`, inline match `t = a / b: { ok -> it  -> 0 }`, or capture first
+> (`x = a / b`, then `t = x ?? 0` or `t ?= x ? 5`). To accept wrap/saturation semantics, use
+> the line annotation `#{overflow=wrap|clamp0|min|max|saturate}` in place — still no helper.
+> Full semantics matrix: `docs/docs/lang/return-value-patterns.md`.
+
 **Scope:** capture from safe indexing — like `?=` — fires **only inside functions that return a `?T` result** (see *Safe Indexing*, form 3). Capture from `/` `%` and from option operands applies in all functions.
 
 **Existing variables keep their type:** capture only applies to a target **first declared by that statement**. If the target already exists (`v = arr[i]` after `v i64 = 0`, or `d = x - 1` after `d = 0`), the compiler does **not** change its type in place — it reports an error asking you to pick a semantics explicitly (add an `#{overflow=...}` annotation, use `?=` / a match, or declare `?T`).
 
-#### Deferred Zero-Init for Return Values (返回值變數延遲零值)
+#### Output Slots Are Borrowed, Not Auto-Zero-Filled (结果参数借用而非自动补零)
 
-Function prologue does **NOT** zero-initialize out parameters. The compiler tracks explicit assignments to each out parameter via a bitmap `%__ret_init_bitmap` (parallel to the `%__move_bitmap` used for deferred move/free). At return time, any out parameter whose bit is still 0 is automatically zero-filled: integers → `0`, str-long → `zeroinitializer`, struct → `zeroinitializer`, option → `nil`.
+Function prologue does **NOT** zero-initialize out parameters. The MIR backend passes the callee's out-parameters as pointers to the caller's storage (`src/mir/codegen.go` zero-initializes non-borrowing `%cres` temporaries via `emitBorrowSafeZero`; `src/mir/outparam_read.go` guards read-before-write against unborrowable fallback).
 
-**Consequence:** there is no need to write boilerplate `found = false` / `result = nil` at the top of a function — the compiler handles it. Write only the success-path assignments.
+- **New binding** (`yes = e.is(...)` where `yes` did not exist): the caller's `%cres` temporary is zero-initialized (option → `nil`), so an unassigned result reads as the type's default.
+- **Reused binding** (`yes` already holds a value): the callee sees the old value on entry; an out parameter that is NOT assigned on some path **retains the old value** — there is no automatic zero-fill at return.
+
+**Consequence:** pattern B `(c T)` must assign `c` on EVERY path (instead of relying on "unassigned → 0"). Pattern A `(c ?T)` and pattern C `(c T, r ?no)` should explicitly write `nil` or reset `r = nil` on failure / empty paths.
 
 ```no
-; ✅ Recommended: no premature zero-init; compiler fills unassigned out params
-hashmap-str-tmpl.contains = (key str) (found bool) {
-    val ?v = .get(key)
-    val: {
-        ok -> found = true
-
-        err -> {
-        }
-
-        nil -> {
-        }
-    }
-}
-
-; ✅ Option out param defaults to nil — bare `return` for not-found paths
-hashmap-str-tmpl.get = (key str) (result ?v) {
-    .size == 0 -> return; compiler fills result = nil
-    ...
-    ; fall-through: compiler fills result = nil
-}
-
-; ✅ remove: same pattern, no `removed = false` needed
-hashmap-str-tmpl.remove = (key str) (removed bool) {
-    val ?v = .get(key)
-    val: {
-        ok -> {
-            .delete(key)
-            removed = true
-        }
-
-        err -> {
-        }
-
-        nil -> {
-        }
-    }
+; ✅ Recommended: every path writes the out parameter
+err.is = (ec code) (yes bool) {
+    yes = .code == ec
 }
 ```
 
 ```no
 #{fmt-skip}
-; ❌ Anti-pattern: redundant premature zero-init (gets overwritten by later assignment)
-hashmap-str-tmpl.contains = (key str) (found bool) {
-    found = false; redundant — compiler handles this
-    val ?v = .get(key)
-    val: {
-        ok -> found = true
-
-        err -> {
-        }
-
-        nil -> {
-        }
-    }
+; ❌ Anti-pattern: assigns only in one arm; reusing `yes` retains the previous true
+err.is = (ec code) (yes bool) {
+    .code == ec -> yes = true
 }
 ```
 
-**Debugging hint:** if a function returns an unexpected zero value (`found` should be `true` but is `false`, or `result` should have a value but is `nil`), check that **every** success-path branch explicitly assigns the out parameter. The compiler does not infer intent — it only zero-fills unassigned out params. See [compiler debugging](../m50-debug.md).
+**Debugging hint:** if a reused output retains an unexpected old value, check that every path in the callee assigns the out parameter (pattern B) or resets the `?no` status slot (pattern C). See [compiler debugging](../m50-debug.md).
+
+#### Return-Value & Error-Handling Patterns (stdlib API design)
+
+Every function must decide both **how failure is conveyed** and **whether the result reuses a caller-owned value**. Three canonical patterns (full rationale, runnable examples, and measured behavior in `docs/docs/lang/return-value-patterns.md`, summary in `AGENTS.md` §3.5):
+
+| Pattern | Signature | Failure channel | When to use |
+|---|---|---|---|
+| **A · Option result** | `(c ?T)` | `c` itself (`ok` / `nil` / `err`) | Result is a brand-new value, independent of caller state |
+| **B · Plain result** | `(c T)` | none (infallible by construction or local fallback) | Pure copy, literal, or explicit fallback policy |
+| **C · Reused output slot + `?no`** | `(c T, r ?no)` | separate `r`: `nil` = success, `err` = failure | Updating an existing value/buffer; **preferred for stdlib** |
+
+- 🔴 **An output slot is a borrow of the caller's storage: readable AND writable.** `z = f()` lends `z` to `f`, so `c` in the callee points directly at `z`'s memory: reading `c` on entry sees `z`'s current value, and writing `c` mutates `z` in place (`src/mir/outparam_read.go`). Helpful mental model (pseudo-code, not real syntax): `f = (a i64, b i64) (c ?i64)` ≈ `f ≈ (a, b, c mut ?i64)`, and `c3 = f(1, 2)` ≈ `f(1, 2, c3)` — Nolang has no `mut` keyword and forbids passing output slots as trailing arguments (`uea62he5`), but the storage-borrowing behavior is the same. Do **not** split the old value into a separate read-only input variable; `c` itself carries it, and the caller simply binds the same variable to the output slot repeatedly (`buf, _ = append-checked('ab')` then `buf, _ = append-checked('cd')`). Method form: `(self, r ?no)`.
+- **Compiler landing:** `src/mir/hir2mir.go` has no result-param prologue zero-init; scalar and aggregate params alike borrow the caller's slot. Stdlib examples: `str.to-upper` / `str.to-lower` / `str.to-hex` (infallible 1:1 reuse of the output slot; 500k iterations: 92.5 ms → 45.4 ms, 2.04×), `str.upper` / `str.lower` / `str.reverse` (`(self)` in-place), and `err.is` (every path writes `yes`).
+- **Selection:** infallible → B; fallible with a fresh result → A; fallible and based on an existing value → C (strict input/output types in the signature, caller can reuse the same variable across calls).
+- 🔴 **Reset `?no` status:** write `r = nil` at function entry (or on every success path). Reusing the same `r` variable otherwise retains the previous `err` even when the new call succeeds. `?no` accepts only `nil` / `err(...)`.
+- **Block match completes with `nil`, not `ok`:** in `{ c ?= expr }: { ... }`, `nil -> _` keeps the successful write and `err -> <fallback>` handles failure; a lone `-> <fallback>` arm also overwrites successful calls.
+- This is a design guideline for **new code and stdlib APIs**, not a refactoring order — do not rewrite already-valid code (Golden Rule).
 
 ### Methods on Union Types
 
@@ -426,7 +469,7 @@ int.to-str = () (out str) {
     out = ''
     n = .
     ; ... conversion logic using `n` (not `.` directly after first use)
-    ; Allocate a `[]byte` buffer up front (`b []byte = with-cap-len(k, k)`) and
+    ; Allocate a `[]byte` buffer up front (`b []byte = with-len-cap(k, k)`) and
     ; fill it by index; convert once at the end with `b.slice(0, used).to-str()`.
     ; Do NOT use `out str = with-cap(...)` + `out[i] = v`: `s[i] = v` on a str is a
     ; compile error (`idxwrite`) since 2026-11-11, with-cap base or not.

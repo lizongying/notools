@@ -6,6 +6,19 @@
 ⚠️ `# std/fmt` 不需要显式导入，`no fmt` 会自动移除它——`print` / `eprint` / `format` / `sprintf`
 是编译器内建。只有刻意写别名或函数导入（`# std/fmt.sprintf fm`）才保留。
 
+## 库选择优先级（先查再写）
+
+写 `.no` 代码需要某能力时，按 **标准库 → nohub 社区库 → 自己实现** 的顺序选，不要一上来就手写：
+
+1. **标准库**：先在本索引与对应视图里找现成 API；核心模块免导入，其余 `# std/<module>`。
+   以 `src/std/*.no` 实际签名为准，不臆造。
+2. **nohub 社区库**：标准库没有时，用 `no search <关键词>` 检索、`no info <pkg>` 看元数据与安装/导入命令、
+   `no docs <pkg>` 看文档（三者为只读检索）；合适就 `no add <tool>[:<version>]@<host>/<owner>/<repo>`
+   引入预编 AST 依赖，binary 工具用 `no install` 同名 spec。发布到 nohub 走 [`m94-nohub.md`](m94-nohub.md)。
+3. **自己实现**：两者都没有才写，避免重复造轮子（尤其是字节操作、编解码、哈希等 std 已覆盖的能力）。
+
+> 审查 / review 时同样按此顺序判断「是否该复用现成库」，见 [`m95-review.md`](m95-review.md)。
+
 ## 视图索引（按模块选档）
 
 | 视图 | 含模块 |
@@ -27,6 +40,7 @@
 - 只想知道**函数签名**：加载对应视图即可，不需要 `m10-syntax`。
 - 要判断**语言语义**（类型规则、运算符重载、注解、布局）：回 [`m10-syntax.md`](m10-syntax.md)，std 只描述 API 面。
 - 改 std 源码（`src/std/**`，注释也算）⇒ 必须 `make no`，见 [`m30-build.md`](m30-build.md) 与 [`m40-verify.md`](m40-verify.md)。
+- 设计 std API 的返回值 / 失败通道 / 结果复用形态 ⇒ 见 `docs/docs/lang/return-value-patterns.md`（简表在 `AGENTS.md` §3.5 与 [`syntax/20-functions-control.md`](syntax/20-functions-control.md)）：纯建构用 `(c ?T)`，就地更新既有缓冲 / 累加器优先 `(c T, r ?no)` 或方法 `(self, r ?no)`（`c` 本身是可读可写的借用槽，不额外拆只读输入），让调用端复用同一变量、减少额外内存分配；`?no` 入口 `r = nil` 重置。
 
 ## Module List（原名索引）
 
@@ -147,7 +161,7 @@
 | rand                | Random number generator |
 | rand-str            | Random string generation |
 | x509                | X.509 DER parsing |
-| async               | Async coroutine/cancellation |
+| async               | Cooperative cancellation (`cancelled()`); anonymous `co` in `awy` groups, results via channels |
 | global              | Global built-in functions |
 | magic               | File type detection |
 

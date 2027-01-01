@@ -1,6 +1,6 @@
 # noagent
 
-Pure Nolang implementation of an **autonomous LLM agent CLI** — talks to any OpenAI-compatible `POST /v1/chat/completions` endpoint over raw TLS, runs a model ↔ tool loop, streams SSE deltas, persists sessions, and gates dangerous tools behind approval. No external runtime dependencies.
+Pure Nolang implementation of an **autonomous LLM agent CLI** — talks to any OpenAI-compatible `POST /v1/chat/completions` endpoint via the standard library `net/http`, runs a model ↔ tool loop, streams SSE deltas, persists sessions, and gates dangerous tools behind approval. No external runtime dependencies.
 
 ## Features
 
@@ -9,7 +9,7 @@ Pure Nolang implementation of an **autonomous LLM agent CLI** — talks to any O
 - **Multi-turn memory** — conversation history trimmed by a character budget; sessions saved/restored under `~/.noagent/sessions/`
 - **Multi-provider config** — priority: CLI flags > env vars > `~/.noagent/config.json` > built-in defaults, with named provider profiles
 - **Approval gating** — `run-shell` / `write-file` / `edit-file` ask for confirmation (`--yes` bypasses); write/edit targets are normalized and confined to the current working directory (`..` escapes are rejected)
-- **Pure-stdlib transport & JSON** — raw `net/tls` HTTP client plus a byte-level JSON scanner (`jsonx`), avoiding the std `http.get` 16 KB cap and std json runtime fragility
+- **Pure-stdlib transport & JSON** — std `net/http` POST and incremental SSE streaming plus a byte-level JSON scanner (`jsonx`), avoiding std json runtime fragility
 
 ## Installation
 
@@ -99,7 +99,6 @@ noagent/
 ├── main.no              # CLI entry, subcommand dispatch, flag parsing
 ├── src/
 │   ├── config.no        # config loading + provider profiles
-│   ├── httpclient.no    # raw-TLS POST (full body + incremental stream)
 │   ├── jsonx.no         # byte-level JSON builder/parser (escape, get-path, array iter)
 │   ├── messages.no      # message history, context trimming, JSON serialization
 │   ├── tools.no         # tool registry + OpenAI function schemas

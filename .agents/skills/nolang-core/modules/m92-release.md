@@ -30,6 +30,18 @@
 
 ### 0. 前置检查：分清「本次发版的改动」与「并发 session 的在飞改动」
 
+先跑固定探针（一条命令，只读、默认不联网）：
+
+```bash
+python3 <skill-dir>/scripts/release.py status
+```
+
+输出 `repo / branch / origin / head / sync / last tag / working tree / log` 各一行。
+`sync` 是相对上游（无 upstream 时退回 `origin/<branch>`）的 ahead/behind，默认用本地远端引用；
+加 `--fetch` 会先 `git fetch origin` 刷新（SSH 远端可能触发读私钥审批），`--commits N` 调最近提交条数
+（默认 5，`0` 跳过）。仓库现状一律以它为准，**不要临场拼** `git status && git rev-parse ... &&
+git fetch ...` 之类的命令串。
+
 `plan` 会跑 `git status --porcelain`，脏工作树**不中断**流程。但这仓库经常有多个 session
 同时改同一棵树，所以**禁止 `git add -A`**：它会把别人的在飞改动一起卷进发布提交。
 发布提交只应包含 `HISTORY.md`、文档站历史镜像，以及用户**逐项确认过**的待发布改动。
@@ -46,6 +58,8 @@ python3 <skill-dir>/scripts/release.py plan [--version vX.Y.Z] [--no-release-che
 只读，输出：仓库根、当前分支、origin、工作树状态、上一个 tag、本次 tag、
 `commits since <last tag>`、待执行命令（含发布页 URL，由 origin 推出）。
 不带 `--version` 时按惯例**末位 +1**（`vX.Y.Z` → `vX.Y.(Z+1)`）。
+仓库里**没有任何 `vX.Y.Z` tag**（全新仓库）时不报错，初始版本取 **`v0.1.0`**：
+`last tag` 显示 `(none)`，`commits since repo start (no tag)` 列出全部提交；显式 `--version` 仍优先。
 
 **`plan` 会先联网确认「最高本地 tag 是否已经发布」**——按 tag 精确查询公开 API
 `https://api.github.com/repos/<owner>/<repo>/releases/tags/<最高本地 tag>`（不需要 token；
@@ -53,8 +67,7 @@ python3 <skill-dir>/scripts/release.py plan [--version vX.Y.Z] [--no-release-che
 curl 的结论），按 HTTP 状态码判定：
 
 - **200（该 tag 已有已发布 release）**：上次发版成功，走正常 +1 流程。
-- **404（该 tag 查不到 release）**：说明 **tag 推上去后 release action 失败了**（也涵盖「仓库还从未
-  发布过任何 release」）。此时 `plan` **不会 +1**，而是直接复用当前这个 tag，并打印一段
+- **404（该 tag 查不到 release）**：说明 **tag 推上去后 release action 失败了**。此时 `plan` **不会 +1**，而是直接复用当前这个 tag，并打印一段
   `!!! RELEASE CHECK !!!` 与**强制重推命令**。
   因为重推会用 `git tag -f <tag>` 把 tag 对齐到当前 HEAD，**tag 之后的新提交会被折叠进同一个 release**，
   所以**必须同步更新 HISTORY.md**（用 `apply --version <tag> --update-existing` 重写现有 `## <tag>` 段落正文，
@@ -219,6 +232,24 @@ git ls-remote --tags origin vX.Y.Z   # 远端 tag 是否已存在
 | 2 | 保留给特殊情况（脏树不再是障碍，不会回 2） | 一般不出现 |
 | 3 | 日志正文非英文或格式不合规范 | 重写条目 |
 
+## 发布后自动通知 nohub
+
+release workflow 在创建 GitHub Release 之后会调用共享 composite action
+`lizongying/nolang/.github/actions/notify-nohub@main`（token 取 `secrets.NOHUB_DISPATCH`），
+向 `lizongying/nohub` 发送 `repository_dispatch`（`event_type: release-published`，
+payload `{repo, tag, host}`）。
+
+nohub 侧 `.github/workflows/release-dispatch.yml` 接收后，会把
+`repos/github.com/<owner>.noml` 中对应仓库行的行尾版本注释改成 `; <tag>`
+（例如 `'norust',; v0.1.2`），建分支并自动向 `repos` 分支提 PR，随后走
+`validate → auto-merge → sync`，且只同步该行对应的仓库。因此发版后**不需要**再手工改 nohub 种子文件。
+
+- 调用方仓库需要 Actions secret `NOHUB_DISPATCH`（对 `lizongying/nohub` 有 `Contents: write` 的 token）；
+  nohub 仓库自身还需要该 token 带 `Pull requests: write`（用于建 PR）。
+- 其他作者在自己的 nohub fork 上复用同一份 workflow，调用 action 时传 `target: <author>/nohub`；
+  fork 只改作者自己的 `repos/github.com/<owner>.noml`，并用作者 token 跨仓向上游 `repos` 提 PR。
+- 手动补跑：在 nohub 的 Actions 页面运行 `release dispatch (repos)`（`workflow_dispatch` 输入 repo/tag）。
+
 ## 后续步骤：公开到 nohub（可选）
 
 版本 tag 推送、release CI 触发之后，若还要让仓库出现在 nohub 索引里，接着加载
@@ -228,4 +259,4 @@ git ls-remote --tags origin vX.Y.Z   # 远端 tag 是否已存在
 ## 参考
 
 - `references/release-pipeline.md` —— CI 细节、`history.sh` 行为、回滚 tag 的方法
-- `scripts/release.py` —— `plan` / `apply` / `verify` / `body` / `tag` / `sync-docs` 子命令；`plan`、`verify`、`body` 只读（`body` 输出某版本的 HISTORY.md 段落，用作 `git commit -F` 的提交信息）
+- `scripts/release.py` —— `status` / `plan` / `apply` / `verify` / `body` / `tag` / `sync-docs` 子命令；`status`、`plan`、`verify`、`body` 只读（`status` 是仓库现状速览，`body` 输出某版本的 HISTORY.md 段落，用作 `git commit -F` 的提交信息）

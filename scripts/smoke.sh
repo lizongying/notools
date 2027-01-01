@@ -85,9 +85,9 @@ do_build() {
   (cd "$ROOT/$p" && "$NO" build 2>&1 | tail -15)
   local rc=$?
   # 编译失败时删除旧二进制，避免调用处因旧文件存在而误测上一版程序（假绿）。
-  if [ "$rc" -ne 0 ] || [ ! -x "$ROOT/$p/dist/$p" ]; then
+  if [ "$rc" -ne 0 ] || [ ! -x "$ROOT/dist/$p" ]; then
     echo "  FAIL: build failed for $p (no build exited $rc); removing stale binary"
-    rm -f "$ROOT/$p/dist/$p"
+    rm -f "$ROOT/dist/$p"
     return 1
   fi
   return 0
@@ -120,7 +120,7 @@ want() {
 if want notools; then
   PASS=0; FAIL=0
   suite_header notools
-  BIN="$ROOT/notools/dist/notools"
+  BIN="$ROOT/dist/notools"
   [ "$BUILD_FIRST" -eq 1 ] && do_build notools
   if [ ! -x "$BIN" ]; then
     echo "  FAIL: binary missing: $BIN"; FAIL=$((FAIL+1))
@@ -174,7 +174,7 @@ fi
 if want nogit; then
   PASS=0; FAIL=0
   suite_header nogit
-  BIN="$ROOT/nogit/dist/nogit"
+  BIN="$ROOT/dist/nogit"
   [ "$BUILD_FIRST" -eq 1 ] && do_build nogit
   if [ ! -x "$BIN" ]; then
     echo "  FAIL: binary missing: $BIN"; FAIL=$((FAIL+1))
@@ -262,7 +262,7 @@ fi
 if want noimg; then
   PASS=0; FAIL=0
   suite_header noimg
-  BIN="$ROOT/noimg/dist/noimg"
+  BIN="$ROOT/dist/noimg"
   [ "$BUILD_FIRST" -eq 1 ] && do_build noimg
   if [ ! -x "$BIN" ]; then
     echo "  FAIL: binary missing: $BIN"; FAIL=$((FAIL+1))
@@ -328,7 +328,7 @@ fi
 if want nojq; then
   PASS=0; FAIL=0
   suite_header nojq
-  BIN="$ROOT/nojq/dist/nojq"
+  BIN="$ROOT/dist/nojq"
   [ "$BUILD_FIRST" -eq 1 ] && do_build nojq
   if [ ! -x "$BIN" ]; then
     echo "  FAIL: binary missing: $BIN"; FAIL=$((FAIL+1))
@@ -358,7 +358,7 @@ fi
 if want nouv; then
   PASS=0; FAIL=0
   suite_header nouv
-  BIN="$ROOT/nouv/dist/nouv"
+  BIN="$ROOT/dist/nouv"
   [ "$BUILD_FIRST" -eq 1 ] && do_build nouv
   if [ ! -x "$BIN" ]; then
     echo "  FAIL: binary missing: $BIN"; FAIL=$((FAIL+1))
@@ -395,7 +395,7 @@ fi
 if want nonpm; then
   PASS=0; FAIL=0
   suite_header nonpm
-  BIN="$ROOT/nonpm/dist/nonpm"
+  BIN="$ROOT/dist/nonpm"
   [ "$BUILD_FIRST" -eq 1 ] && do_build nonpm
   if [ ! -x "$BIN" ]; then
     echo "  FAIL: binary missing: $BIN"; FAIL=$((FAIL+1))
@@ -439,7 +439,7 @@ if want nosync; then
     return 1
   }
   suite_header nosync
-  BIN="$ROOT/nosync/dist/nosync"
+  BIN="$ROOT/dist/nosync"
   [ "$BUILD_FIRST" -eq 1 ] && do_build nosync
   if [ ! -x "$BIN" ]; then
     echo "  FAIL: binary missing: $BIN"; FAIL=$((FAIL+1))
@@ -637,7 +637,7 @@ fi
 if want noagent; then
   PASS=0; FAIL=0
   suite_header noagent
-  BIN="$ROOT/noagent/dist/noagent"
+  BIN="$ROOT/dist/noagent"
   [ "$BUILD_FIRST" -eq 1 ] && do_build noagent
   if [ ! -x "$BIN" ]; then
     echo "  FAIL: binary missing: $BIN"; FAIL=$((FAIL+1))

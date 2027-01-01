@@ -1335,7 +1335,8 @@ vp8-get-bit-arr = (data []byte, b vp8-br, idx i64) (bit i64, nb vp8-br) {
 ; intra_top/intra_left hold luma boundary modes (B_* codes: DC=3 TM=4 H=6 v=7).
 ; Callers must init intra_left[0..3]=3 (B_DC_PRED) at each scanline start.
 
-vp8-parse-intra-mode = (data []byte, b vp8-br, seg []i64, proba []i64, use-skip i64, skip-p i64, mb_x i64, intra_top []i64, intra_left []i64, mb_data []i64) (nb vp8-br) {
+vp8-parse-intra-mode = (data []byte, b vp8-br, seg []i64, proba []i64, use-skip i64, skip-p i64, mb_x i64, intra_top []i64, intra_left []i64, mb_data []i64) (nb vp8-br, mb-data-out []i64) {
+    mb-data-out = mb-data
     x = b
 
     #{overflow=wrap}
@@ -1349,7 +1350,7 @@ vp8-parse-intra-mode = (data []byte, b vp8-br, seg []i64, proba []i64, use-skip 
     pidx i64
 
     #{overflow=wrap}
-    mb_data[mbase + 1]: {
+    mb-data-out[mbase + 1]: {
         ok -> it = 0
 
         -> _
@@ -1365,7 +1366,7 @@ vp8-parse-intra-mode = (data []byte, b vp8-br, seg []i64, proba []i64, use-skip 
             {
                 segbit == 0 -> {
                     segbit, x = vp8-get-bit-vec(data, x, seg, 12)
-                    mb_data[mbase]: {
+                    mb-data-out[mbase]: {
                         ok -> it = segbit
 
                         -> _
@@ -1375,7 +1376,7 @@ vp8-parse-intra-mode = (data []byte, b vp8-br, seg []i64, proba []i64, use-skip 
                 -> {
                     segbit, x = vp8-get-bit-vec(data, x, seg, 13)
 
-                    mb_data[mbase]: {
+                    mb-data-out[mbase]: {
                         ok -> it = (segbit + 2): {
                             ok -> it
 
@@ -1389,7 +1390,7 @@ vp8-parse-intra-mode = (data []byte, b vp8-br, seg []i64, proba []i64, use-skip 
         }
 
         -> {
-            mb_data[mbase]: {
+            mb-data-out[mbase]: {
                 ok -> it = 0
 
                 -> _
@@ -1401,7 +1402,7 @@ vp8-parse-intra-mode = (data []byte, b vp8-br, seg []i64, proba []i64, use-skip 
             segbit, x = vp8-get-bit(data, x, skip-p)
 
             #{overflow=wrap}
-            mb_data[mbase + 1]: {
+            mb-data-out[mbase + 1]: {
                 ok -> it = segbit
 
                 -> _
@@ -1419,7 +1420,7 @@ vp8-parse-intra-mode = (data []byte, b vp8-br, seg []i64, proba []i64, use-skip 
     }
 
     #{overflow=wrap}
-    mb_data[mbase + 2]: {
+    mb-data-out[mbase + 2]: {
         ok -> it = is-i4x4
 
         -> _
@@ -1451,7 +1452,7 @@ vp8-parse-intra-mode = (data []byte, b vp8-br, seg []i64, proba []i64, use-skip 
             }
 
             #{overflow=wrap}
-            mb_data[mbase + 4]: {
+            mb-data-out[mbase + 4]: {
                 ok -> it = ymode
 
                 -> _
@@ -1597,7 +1598,7 @@ vp8-parse-intra-mode = (data []byte, b vp8-br, seg []i64, proba []i64, use-skip 
 
                     #{overflow=wrap}
                     k <- [0..4): {
-                        mb_data[mbase + 4 + yv * 4 + xv]: {
+                        mb-data-out[mbase + 4 + yv * 4 + xv]: {
                             ok -> it = ymode
 
                             -> _
@@ -1634,7 +1635,7 @@ vp8-parse-intra-mode = (data []byte, b vp8-br, seg []i64, proba []i64, use-skip 
     }
 
     #{overflow=wrap}
-    mb_data[mbase + 3]: {
+    mb-data-out[mbase + 3]: {
         ok -> it = uvmode
 
         -> _
@@ -1705,12 +1706,13 @@ vp8-mul2 = (a i64) (r i64) {
 ; vp8-idct-store: STORE(x,y,v) -> dst[sidx] = clip_8b(dst[sidx] + (v>>3)).
 ; dst is a param vec so the write persists (a with-len local written inside a
 ; for-range would NOT persist past the loop -> hence transform-one is unrolled).
-vp8-idct-store = (dst []i64, sidx i64, v i64) {
-    d = dst[sidx]
+vp8-idct-store = (dst []i64, sidx i64, v i64) (dst-out []i64) {
+    dst-out = dst
+    d = dst-out[sidx]
 
     #{overflow=wrap}
     r = vp8-clip8(d + vp8-ashr(v, 3))
-    dst[sidx]: {
+    dst-out[sidx]: {
         ok -> it = r
 
         -> _
@@ -2287,7 +2289,8 @@ vp8-transform-one = (coeffs []i64, idx i64, dst []i64, didx i64, stride i64) {
 ; in[1], in[4] are non-zero. Mirrors C's STORE2(y, dc, d, c):
 ;   row y=0..3 -> dc = a+d4, a+c4, a-c4, a-d4
 ;   col x=0..3 -> store dc+d1, dc+c1, dc-c1, dc-d1
-vp8-transform-ac3 = (coeffs []i64, idx i64, dst []i64, didx i64, stride i64) {
+vp8-transform-ac3 = (coeffs []i64, idx i64, dst []i64, didx i64, stride i64) (dst-out []i64) {
+    dst-out = dst
     i0 = coeffs[idx]
 
     i1 = coeffs[idx + 1]
@@ -2402,10 +2405,10 @@ vp8-transform-ac3 = (coeffs []i64, idx i64, dst []i64, didx i64, stride i64) {
             #{overflow=wrap}
             sidx = didx + jj * stride + ii
 
-            dstv = dst[sidx]
+            dstv = dst-out[sidx]
 
             #{overflow=wrap}
-            dst[sidx]: {
+            dst-out[sidx]: {
                 ok -> it = vp8-clip8(dstv + vp8-ashr(v, 3))
 
                 -> _
@@ -2415,7 +2418,8 @@ vp8-transform-ac3 = (coeffs []i64, idx i64, dst []i64, didx i64, stride i64) {
 }
 
 ; vp8-transform-dc: TransformDC_C — DC-only (block header) inverse transform.
-vp8-transform-dc = (coeffs []i64, idx i64, dst []i64, didx i64, stride i64) {
+vp8-transform-dc = (coeffs []i64, idx i64, dst []i64, didx i64, stride i64) (dst-out []i64) {
+    dst-out = dst
     i0 = coeffs[idx]
 
     #{overflow=wrap}
@@ -2429,11 +2433,11 @@ vp8-transform-dc = (coeffs []i64, idx i64, dst []i64, didx i64, stride i64) {
             #{overflow=wrap}
             sidx = didx + di
 
-            dstv = dst[sidx]
+            dstv = dst-out[sidx]
 
             #{overflow=wrap}
             fv = vp8-clip8(dstv + vp8-ashr(dc, 3))
-            dst[sidx]: {
+            dst-out[sidx]: {
                 ok -> it = fv
 
                 -> _
@@ -2444,10 +2448,11 @@ vp8-transform-dc = (coeffs []i64, idx i64, dst []i64, didx i64, stride i64) {
 
 ; vp8-transform-wht: TransformWHT_C — 4x4 inverse Hadamard on the 16 DC
 ; coefficients; writes the 16 residue values at out[o .. o+63] step 16.
-vp8-transform-wht = (coeffs []i64, idx i64, out []i64, o i64) {
+vp8-transform-wht = (coeffs []i64, idx i64, out []i64, o i64) (out-w []i64) {
+    out-w = out
 
     ; fully unrolled (no scratch vec / no loop) to dodge the for-range-write
-    ; persistence bug. First pass -> t0..t15, second pass -> out[o + i*64 + {0,16,32,48}].
+    ; persistence bug. First pass -> t0..t15, second pass -> out-w[o + i*64 + {0,16,32,48}].
     x0 = coeffs[idx]
 
     x12 = coeffs[idx + 12]
@@ -2602,28 +2607,28 @@ vp8-transform-wht = (coeffs []i64, idx i64, out []i64, o i64) {
     a3 = dc - t3
 
     #{overflow=wrap}
-    out[o]: {
+    out-w[o]: {
         ok -> it = vp8-ashr(a0 + a1, 3)
 
         -> _
     }
 
     #{overflow=wrap}
-    out[o + 16]: {
+    out-w[o + 16]: {
         ok -> it = vp8-ashr(a3 + a2, 3)
 
         -> _
     }
 
     #{overflow=wrap}
-    out[o + 32]: {
+    out-w[o + 32]: {
         ok -> it = vp8-ashr(a0 - a1, 3)
 
         -> _
     }
 
     #{overflow=wrap}
-    out[o + 48]: {
+    out-w[o + 48]: {
         ok -> it = vp8-ashr(a3 - a2, 3)
 
         -> _
@@ -2645,28 +2650,28 @@ vp8-transform-wht = (coeffs []i64, idx i64, out []i64, o i64) {
     a3 = dc - t7
 
     #{overflow=wrap}
-    out[o2]: {
+    out-w[o2]: {
         ok -> it = vp8-ashr(a0 + a1, 3)
 
         -> _
     }
 
     #{overflow=wrap}
-    out[o2 + 16]: {
+    out-w[o2 + 16]: {
         ok -> it = vp8-ashr(a3 + a2, 3)
 
         -> _
     }
 
     #{overflow=wrap}
-    out[o2 + 32]: {
+    out-w[o2 + 32]: {
         ok -> it = vp8-ashr(a0 - a1, 3)
 
         -> _
     }
 
     #{overflow=wrap}
-    out[o2 + 48]: {
+    out-w[o2 + 48]: {
         ok -> it = vp8-ashr(a3 - a2, 3)
 
         -> _
@@ -2688,28 +2693,28 @@ vp8-transform-wht = (coeffs []i64, idx i64, out []i64, o i64) {
     a3 = dc - t11
 
     #{overflow=wrap}
-    out[o3]: {
+    out-w[o3]: {
         ok -> it = vp8-ashr(a0 + a1, 3)
 
         -> _
     }
 
     #{overflow=wrap}
-    out[o3 + 16]: {
+    out-w[o3 + 16]: {
         ok -> it = vp8-ashr(a3 + a2, 3)
 
         -> _
     }
 
     #{overflow=wrap}
-    out[o3 + 32]: {
+    out-w[o3 + 32]: {
         ok -> it = vp8-ashr(a0 - a1, 3)
 
         -> _
     }
 
     #{overflow=wrap}
-    out[o3 + 48]: {
+    out-w[o3 + 48]: {
         ok -> it = vp8-ashr(a3 - a2, 3)
 
         -> _
@@ -2731,28 +2736,28 @@ vp8-transform-wht = (coeffs []i64, idx i64, out []i64, o i64) {
     a3 = dc - t15
 
     #{overflow=wrap}
-    out[o4]: {
+    out-w[o4]: {
         ok -> it = vp8-ashr(a0 + a1, 3)
 
         -> _
     }
 
     #{overflow=wrap}
-    out[o4 + 16]: {
+    out-w[o4 + 16]: {
         ok -> it = vp8-ashr(a3 + a2, 3)
 
         -> _
     }
 
     #{overflow=wrap}
-    out[o4 + 32]: {
+    out-w[o4 + 32]: {
         ok -> it = vp8-ashr(a0 - a1, 3)
 
         -> _
     }
 
     #{overflow=wrap}
-    out[o4 + 48]: {
+    out-w[o4 + 48]: {
         ok -> it = vp8-ashr(a3 - a2, 3)
 
         -> _
@@ -3195,8 +3200,9 @@ vp8-parse-proba = (data []byte, b vp8-br) (nb vp8-br, proba []i64, use-skip i64,
 ; persist to a later outer MB-row iteration (Nolang for-range local-vec write
 ; persistence bug), so the persistent per-column top-nz arrays (tnz/tdc) must be
 ; read and written through these helpers (v is a param -> the write sticks).
-vp8-vec-set = (v []i64, i i64, x i64) {
-    v[i]: {
+vp8-vec-set = (v []i64, i i64, x i64) (v-out []i64) {
+    v-out = v
+    v-out[i]: {
         ok -> it = x
 
         -> _
@@ -3212,55 +3218,56 @@ vp8-vec-get = (v []i64, i i64) (x i64) {
 }
 
 ; vp8-br-store / vp8-br-load: marshal one vp8-br into parts[p*7 .. p*7+7).
-vp8-br-store = (parts []i64, p i64, b vp8-br) {
+vp8-br-store = (parts []i64, p i64, b vp8-br) (parts-out []i64) {
+    parts-out = parts
 
     #{overflow=wrap}
     o = p * 7
 
     #{overflow=wrap}
-    parts[o + 0]: {
+    parts-out[o + 0]: {
         ok -> it = b.buf
 
         -> _
     }
 
     #{overflow=wrap}
-    parts[o + 1]: {
+    parts-out[o + 1]: {
         ok -> it = b.buf-max
 
         -> _
     }
 
     #{overflow=wrap}
-    parts[o + 2]: {
+    parts-out[o + 2]: {
         ok -> it = b.buf-end
 
         -> _
     }
 
     #{overflow=wrap}
-    parts[o + 3]: {
+    parts-out[o + 3]: {
         ok -> it = b.value
 
         -> _
     }
 
     #{overflow=wrap}
-    parts[o + 4]: {
+    parts-out[o + 4]: {
         ok -> it = b.bits
 
         -> _
     }
 
     #{overflow=wrap}
-    parts[o + 5]: {
+    parts-out[o + 5]: {
         ok -> it = b.range
 
         -> _
     }
 
     #{overflow=wrap}
-    parts[o + 6]: {
+    parts-out[o + 6]: {
         ok -> it = b.eof
 
         -> _
@@ -3379,7 +3386,8 @@ vp8-parse-partitions = (data []byte, br vp8-br, buf i64, size i64) (nb vp8-br, p
 ; = segment*7 indexes this MB's quant matrices in qmat. top/left nz bitmasks and
 ; nz_dc mirror dec->mb_info[mb_x] (persistent "top") and mb_info[-1] ("left").
 ; dither is always 0 here because dwebp's default dithering_strength=0.
-vp8-parse-residuals = (data []byte, br vp8-br, proba []i64, qmat []i64, seg-base i64, is-i4x4 i64, coeffs []i64, cbase i64, top-nz i64, top-nz-dc i64, left-nz i64, left-nz-dc i64) (nb vp8-br, out-t-nz i64, out-t-nz-dc i64, out-l-nz i64, out-l-nz-dc i64, nz-y i64, nz-uv i64, all-zero i64) {
+vp8-parse-residuals = (data []byte, br vp8-br, proba []i64, qmat []i64, seg-base i64, is-i4x4 i64, coeffs []i64, cbase i64, top-nz i64, top-nz-dc i64, left-nz i64, left-nz-dc i64) (nb vp8-br, out-t-nz i64, out-t-nz-dc i64, out-l-nz i64, out-l-nz-dc i64, nz-y i64, nz-uv i64, all-zero i64, coeffs-out []i64) {
+    coeffs-out = coeffs
     x = br
     ctx i64
     nz i64
@@ -3415,7 +3423,7 @@ vp8-parse-residuals = (data []byte, br vp8-br, proba []i64, qmat []i64, seg-base
     i <- [0..384): {
 
         #{overflow=wrap}
-        coeffs[cbase + i]: {
+        coeffs-out[cbase + i]: {
             ok -> it = 0
 
             -> _
@@ -3453,7 +3461,7 @@ vp8-parse-residuals = (data []byte, br vp8-br, proba []i64, qmat []i64, seg-base
             out-l-nz-dc = dc-nz
             {
                 nz > 1 -> {
-                    vp8-transform-wht(dc, 0, coeffs, cbase)
+                    vp8-transform-wht(dc, 0, coeffs-out, cbase)
                 }
 
                 -> {
@@ -3470,7 +3478,7 @@ vp8-parse-residuals = (data []byte, br vp8-br, proba []i64, qmat []i64, seg-base
                             (j & 15) == 0 -> {
 
                                 #{overflow=wrap}
-                                coeffs[cbase + j]: {
+                                coeffs-out[cbase + j]: {
                                     ok -> it = dc0
 
                                     -> _
@@ -3500,7 +3508,7 @@ vp8-parse-residuals = (data []byte, br vp8-br, proba []i64, qmat []i64, seg-base
 
             #{overflow=wrap}
             ctx = l + (tnz & 1)
-            nz, x = vp8-get-coeffs(data, x, proba, atype, ctx, qmat, seg-base, first, coeffs, doff)
+            nz, x = vp8-get-coeffs(data, x, proba, atype, ctx, qmat, seg-base, first, coeffs-out, doff)
             l = 0
             {
                 nz > first -> {
@@ -3508,7 +3516,7 @@ vp8-parse-residuals = (data []byte, br vp8-br, proba []i64, qmat []i64, seg-base
                 }
             }
 
-            cv = coeffs[doff]: {
+            cv = coeffs-out[doff]: {
                 ok -> it
 
                 -> 0
@@ -3566,7 +3574,7 @@ vp8-parse-residuals = (data []byte, br vp8-br, proba []i64, qmat []i64, seg-base
 
                 #{overflow=wrap}
                 ctx = l + (tnz & 1)
-                nz, x = vp8-get-coeffs(data, x, proba, 2, ctx, qmat, dq-uv, 0, coeffs, doff)
+                nz, x = vp8-get-coeffs(data, x, proba, 2, ctx, qmat, dq-uv, 0, coeffs-out, doff)
                 l = 0
                 {
                     nz > 0 -> {
@@ -3574,7 +3582,7 @@ vp8-parse-residuals = (data []byte, br vp8-br, proba []i64, qmat []i64, seg-base
                     }
                 }
 
-                cv = coeffs[doff]: {
+                cv = coeffs-out[doff]: {
                     ok -> it
 
                     -> 0
@@ -3648,11 +3656,12 @@ vp8-pget = (p []i64, base i64, x i64, y i64) (v i64) {
     }
 }
 
-vp8-pset = (p []i64, base i64, x i64, y i64, v i64) {
+vp8-pset = (p []i64, base i64, x i64, y i64, v i64) (p-out []i64) {
+    p-out = p
 
     #{overflow=wrap}
     i = base + y * 32 + x
-    p[i]: {
+    p-out[i]: {
         ok -> it = v
 
         -> _
@@ -4433,7 +4442,8 @@ vp8-do-uv-transform = (bits i64, coeffs []i64, cbase i64, plane []i64, d i64) {
 ;
 ; vp8-copy-n / vp8-fill-n: contiguous [di,di+n) write helpers used for the
 ; yuv_b cache rotations, top-sample staging and output transfer.
-vp8-copy-n = (dst []i64, di i64, src []i64, si i64, n i64) {
+vp8-copy-n = (dst []i64, di i64, src []i64, si i64, n i64) (dst-out []i64) {
+    dst-out = dst
     k <- [0..n): {
 
         #{overflow=wrap}
@@ -4447,7 +4457,7 @@ vp8-copy-n = (dst []i64, di i64, src []i64, si i64, n i64) {
 
         #{overflow=wrap}
         b = di + k
-        dst[b]: {
+        dst-out[b]: {
             ok -> it = v
 
             -> _
@@ -4455,12 +4465,13 @@ vp8-copy-n = (dst []i64, di i64, src []i64, si i64, n i64) {
     }
 }
 
-vp8-fill-n = (p []i64, pi i64, v i64, n i64) {
+vp8-fill-n = (p []i64, pi i64, v i64, n i64) (p-out []i64) {
+    p-out = p
     k <- [0..n): {
 
         #{overflow=wrap}
         a = pi + k
-        p[a]: {
+        p-out[a]: {
             ok -> it = v
 
             -> _
@@ -4471,7 +4482,10 @@ vp8-fill-n = (p []i64, pi i64, v i64, n i64) {
 ; vp8-reconstruct-mb: reconstruct one macroblock into the yuv_b cache and copy
 ; it out to the full y/u/v planes. Mirrors frame_dec.c ReconstructRow body for a
 ; single mb_x, including the left-rotate, top staging and i4x4 top-right fill.
-vp8-reconstruct-mb = (yb []i64, yt []i64, mb-data []i64, coeffs []i64, y-out []i64, u-out []i64, v-out []i64, y-str i64, uv-str i64, mb-x i64, mb-y i64, mb-w i64, mb-h i64) {
+vp8-reconstruct-mb = (yb []i64, yt []i64, mb-data []i64, coeffs []i64, y-out []i64, u-out []i64, v-out []i64, y-str i64, uv-str i64, mb-x i64, mb-y i64, mb-w i64, mb-h i64) (y-out2 []i64, u-out2 []i64, v-out2 []i64) {
+    u-out2 = u-out
+    v-out2 = v-out
+    y-out2 = y-out
     y = 40
     u = 584
     v = 600
@@ -4810,7 +4824,7 @@ vp8-reconstruct-mb = (yb []i64, yt []i64, mb-data []i64, coeffs []i64, y-out []i
 
             #{overflow=wrap}
             oi = o + k
-            y-out[oi]: {
+            y-out2[oi]: {
                 ok -> it = vv
 
                 -> _
@@ -4852,12 +4866,12 @@ vp8-reconstruct-mb = (yb []i64, yt []i64, mb-data []i64, coeffs []i64, y-out []i
 
             #{overflow=wrap}
             oi = ou + k
-            u-out[oi]: {
+            u-out2[oi]: {
                 ok -> it = uv1
 
                 -> _
             }
-            v-out[oi]: {
+            v-out2[oi]: {
                 ok -> it = vv1
 
                 -> _
@@ -4868,7 +4882,8 @@ vp8-reconstruct-mb = (yb []i64, yt []i64, mb-data []i64, coeffs []i64, y-out []i
 
 ; vp8-reconstruct-row: init the yuv_b cache borders for this scanline and
 ; reconstruct every macroblock across the row (raster/z-scan order).
-vp8-reconstruct-row = (yb []i64, yt []i64, mb-data []i64, coeffs []i64, y-out []i64, u-out []i64, v-out []i64, y-str i64, uv-str i64, mb-w i64, mb-h i64, mb-y i64) {
+vp8-reconstruct-row = (yb []i64, yt []i64, mb-data []i64, coeffs []i64, y-out []i64, u-out []i64, v-out []i64, y-str i64, uv-str i64, mb-w i64, mb-h i64, mb-y i64) (yb-out []i64) {
+    yb-out = yb
     y = 40
     u = 584
     v = 600
@@ -4878,7 +4893,7 @@ vp8-reconstruct-row = (yb []i64, yt []i64, mb-data []i64, coeffs []i64, y-out []
 
         #{overflow=wrap}
         idx = y + j * 32 - 1
-        yb[idx]: {
+        yb-out[idx]: {
             ok -> it = 129
 
             -> _
@@ -4888,7 +4903,7 @@ vp8-reconstruct-row = (yb []i64, yt []i64, mb-data []i64, coeffs []i64, y-out []
 
         #{overflow=wrap}
         idx = u + j * 32 - 1
-        yb[idx]: {
+        yb-out[idx]: {
             ok -> it = 129
 
             -> _
@@ -4896,7 +4911,7 @@ vp8-reconstruct-row = (yb []i64, yt []i64, mb-data []i64, coeffs []i64, y-out []
 
         #{overflow=wrap}
         idx2 = v + j * 32 - 1
-        yb[idx2]: {
+        yb-out[idx2]: {
             ok -> it = 129
 
             -> _
@@ -4906,17 +4921,17 @@ vp8-reconstruct-row = (yb []i64, yt []i64, mb-data []i64, coeffs []i64, y-out []
     ; top-left corner / top row boundary
     {
         mb-y > 0 -> {
-            yb[7]: {
+            yb-out[7]: {
                 ok -> it = 129
 
                 -> _
             }
-            yb[551]: {
+            yb-out[551]: {
                 ok -> it = 129
 
                 -> _
             }
-            yb[567]: {
+            yb-out[567]: {
                 ok -> it = 129
 
                 -> _
@@ -4928,7 +4943,7 @@ vp8-reconstruct-row = (yb []i64, yt []i64, mb-data []i64, coeffs []i64, y-out []
 
                 #{overflow=wrap}
                 idx = 7 + k
-                yb[idx]: {
+                yb-out[idx]: {
                     ok -> it = 127
 
                     -> _
@@ -4938,7 +4953,7 @@ vp8-reconstruct-row = (yb []i64, yt []i64, mb-data []i64, coeffs []i64, y-out []
 
                 #{overflow=wrap}
                 idx = 551 + k
-                yb[idx]: {
+                yb-out[idx]: {
                     ok -> it = 127
 
                     -> _
@@ -4948,7 +4963,7 @@ vp8-reconstruct-row = (yb []i64, yt []i64, mb-data []i64, coeffs []i64, y-out []
 
                 #{overflow=wrap}
                 idx = 567 + k
-                yb[idx]: {
+                yb-out[idx]: {
                     ok -> it = 127
 
                     -> _
@@ -4957,7 +4972,7 @@ vp8-reconstruct-row = (yb []i64, yt []i64, mb-data []i64, coeffs []i64, y-out []
         }
     }
     mb-x <- [0..mb-w): {
-        vp8-reconstruct-mb(yb, yt, mb-data, coeffs, y-out, u-out, v-out, y-str, uv-str, mb-x, mb-y, mb-w, mb-h)
+        vp8-reconstruct-mb(yb-out, yt, mb-data, coeffs, y-out, u-out, v-out, y-str, uv-str, mb-x, mb-y, mb-w, mb-h)
     }
 }
 
@@ -5006,7 +5021,8 @@ vp8-yuv-to-rgb = (yy i64, uu i64, vv i64) (r i64, g i64, b i64) {
 }
 
 ; vp8-emit-rgb: write one RGB triple into the byte buffer at offset o.
-vp8-emit-rgb = (out []byte, o i64, yy i64, uu i64, vv i64) {
+vp8-emit-rgb = (out []byte, o i64, yy i64, uu i64, vv i64) (out-buf []byte) {
+    out-buf = out
     r, g, b = vp8-yuv-to-rgb(yy, uu, vv)
 
     #{overflow=wrap}
@@ -5014,17 +5030,17 @@ vp8-emit-rgb = (out []byte, o i64, yy i64, uu i64, vv i64) {
 
     #{overflow=wrap}
     o2 = o + 2
-    out[o]: {
+    out-buf[o]: {
         ok -> it = r & 255
 
         -> _
     }
-    out[o1]: {
+    out-buf[o1]: {
         ok -> it = g & 255
 
         -> _
     }
-    out[o2]: {
+    out-buf[o2]: {
         ok -> it = b & 255
 
         -> _
@@ -5440,7 +5456,8 @@ vp8-hev = (plane []i64, p i64, step i64, thresh i64) (r i64) {
 }
 
 ; vp8-filter2: DoFilter2_C (2 pixels modified across the edge).
-vp8-filter2 = (plane []i64, p i64, step i64) {
+vp8-filter2 = (plane []i64, p i64, step i64) (plane-out []i64) {
+    plane-out = plane
 
     #{overflow=wrap}
     i1 = p - 2 * step
@@ -5451,13 +5468,13 @@ vp8-filter2 = (plane []i64, p i64, step i64) {
     #{overflow=wrap}
     j1 = p + step
 
-    pp1 = plane[i1]
+    pp1 = plane-out[i1]
 
-    pp0 = plane[i0]
+    pp0 = plane-out[i0]
 
-    qq0 = plane[p]
+    qq0 = plane-out[p]
 
-    qq1 = plane[j1]
+    qq1 = plane-out[j1]
 
     #{overflow=wrap}
     dd = pp1 - qq1
@@ -5484,12 +5501,12 @@ vp8-filter2 = (plane []i64, p i64, step i64) {
     nq0 = qq0 - a1
     c0 = vp8-clip8(np0)
     c1 = vp8-clip8(nq0)
-    plane[i0]: {
+    plane-out[i0]: {
         ok -> it = c0
 
         -> _
     }
-    plane[p]: {
+    plane-out[p]: {
         ok -> it = c1
 
         -> _
@@ -5497,7 +5514,8 @@ vp8-filter2 = (plane []i64, p i64, step i64) {
 }
 
 ; vp8-filter4: DoFilter4_C (4 pixels).
-vp8-filter4 = (plane []i64, p i64, step i64) {
+vp8-filter4 = (plane []i64, p i64, step i64) (plane-out []i64) {
+    plane-out = plane
 
     #{overflow=wrap}
     i2 = p - 2 * step
@@ -5508,13 +5526,13 @@ vp8-filter4 = (plane []i64, p i64, step i64) {
     #{overflow=wrap}
     j1 = p + step
 
-    pp1 = plane[i2]
+    pp1 = plane-out[i2]
 
-    pp0 = plane[i1]
+    pp0 = plane-out[i1]
 
-    qq0 = plane[p]
+    qq0 = plane-out[p]
 
-    qq1 = plane[j1]
+    qq1 = plane-out[j1]
 
     #{overflow=wrap}
     dq = qq0 - pp0
@@ -5544,22 +5562,22 @@ vp8-filter4 = (plane []i64, p i64, step i64) {
 
     #{overflow=wrap}
     nq1 = qq1 - a3
-    plane[i2]: {
+    plane-out[i2]: {
         ok -> it = vp8-clip8(np1)
 
         -> _
     }
-    plane[i1]: {
+    plane-out[i1]: {
         ok -> it = vp8-clip8(np0)
 
         -> _
     }
-    plane[p]: {
+    plane-out[p]: {
         ok -> it = vp8-clip8(nq0)
 
         -> _
     }
-    plane[j1]: {
+    plane-out[j1]: {
         ok -> it = vp8-clip8(nq1)
 
         -> _
@@ -5567,7 +5585,8 @@ vp8-filter4 = (plane []i64, p i64, step i64) {
 }
 
 ; vp8-filter6: DoFilter6_C (6 pixels).
-vp8-filter6 = (plane []i64, p i64, step i64) {
+vp8-filter6 = (plane []i64, p i64, step i64) (plane-out []i64) {
+    plane-out = plane
 
     #{overflow=wrap}
     i3 = p - 3 * step
@@ -5584,17 +5603,17 @@ vp8-filter6 = (plane []i64, p i64, step i64) {
     #{overflow=wrap}
     j2 = p + 2 * step
 
-    pp2 = plane[i3]
+    pp2 = plane-out[i3]
 
-    pp1 = plane[i2]
+    pp1 = plane-out[i2]
 
-    pp0 = plane[i1]
+    pp0 = plane-out[i1]
 
-    qq0 = plane[p]
+    qq0 = plane-out[p]
 
-    qq1 = plane[j1]
+    qq1 = plane-out[j1]
 
-    qq2 = plane[j2]
+    qq2 = plane-out[j2]
 
     #{overflow=wrap}
     dq = qq0 - pp0
@@ -5636,32 +5655,32 @@ vp8-filter6 = (plane []i64, p i64, step i64) {
 
     #{overflow=wrap}
     nq2 = qq2 - a3
-    plane[i3]: {
+    plane-out[i3]: {
         ok -> it = vp8-clip8(np2)
 
         -> _
     }
-    plane[i2]: {
+    plane-out[i2]: {
         ok -> it = vp8-clip8(np1)
 
         -> _
     }
-    plane[i1]: {
+    plane-out[i1]: {
         ok -> it = vp8-clip8(np0)
 
         -> _
     }
-    plane[p]: {
+    plane-out[p]: {
         ok -> it = vp8-clip8(nq0)
 
         -> _
     }
-    plane[j1]: {
+    plane-out[j1]: {
         ok -> it = vp8-clip8(nq1)
 
         -> _
     }
-    plane[j2]: {
+    plane-out[j2]: {
         ok -> it = vp8-clip8(nq2)
 
         -> _
@@ -6322,7 +6341,7 @@ vp8-decode-frame = (data []byte, data-len i64) (rgb []byte, w i64, h i64, ok i64
 
         ; pass 1: intra modes for the whole row (partition 0 / control reader)
         mx <- [0..mb-w): {
-            br = vp8-parse-intra-mode(data, br, seg, proba, use-skip, skip-p, mx, intra-top, intra-left, mb-data)
+            br, mb-data = vp8-parse-intra-mode(data, br, seg, proba, use-skip, skip-p, mx, intra-top, intra-left, mb-data)
         }
 
         ; pass 2: residuals for the whole row (token partition)
@@ -6373,7 +6392,7 @@ vp8-decode-frame = (data []byte, data-len i64) (rgb []byte, w i64, h i64, ok i64
 
                         -> _
                     }
-                    token-br, ntn, ntd, nln, nlnd, nzy, nzuv, allzero = vp8-parse-residuals(data, token-br, proba, qmat, sb, isi4, coeffs, cb, tn, td, left-nz, left-nz-dc)
+                    token-br, ntn, ntd, nln, nlnd, nzy, nzuv, allzero, coeffs = vp8-parse-residuals(data, token-br, proba, qmat, sb, isi4, coeffs, cb, tn, td, left-nz, left-nz-dc)
                     skip = allzero
 
                     #{overflow=wrap}

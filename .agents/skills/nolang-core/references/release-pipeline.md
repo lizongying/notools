@@ -117,7 +117,8 @@ GitHub Actions 的 `on: push: tags` 只在 tag **新建**时触发；同 commit 
 ```bash
 python3 <skill-dir>/scripts/release.py apply --version vX.Y.Z --update-existing --body-file /tmp/notes.md
 python3 <skill-dir>/scripts/release.py body --version vX.Y.Z > /tmp/release-msg.txt
-git add -A
+git add HISTORY.md docs/docs/history.md docs/i18n/en/docusaurus-plugin-content-docs/current/history.md
+# 仅当用户逐项确认后，才显式 git add 其它属于本次发版的路径（绝不 -A）
 git commit -F /tmp/release-msg.txt        # commit message = HISTORY.md 段落（含新提交）
 git tag -f vX.Y.Z                        # 把 tag 对齐到当前 HEAD（含新提交）
 git push origin <branch>                 # 先推分支，保证 CI checkout 拿得到新 HISTORY.md
@@ -129,6 +130,33 @@ git push origin vX.Y.Z                   # 重新 push，触发 create-release a
 正常发版（最高本地 tag 已有 release）下，碰到已存在的 tag 仍一律改用更高版本号，绝不复用。
 
 离线或非 GitHub 远端跳过联网检查：`release.py plan --no-release-check`。
+
+## 发布后自动通知 nohub
+
+release workflow 在创建 GitHub Release 之后会调用共享 composite action
+（源码在 `.github/actions/notify-nohub/action.yml`）：
+
+```yaml
+      - name: Notify nohub
+        uses: lizongying/nolang/.github/actions/notify-nohub@main
+        with:
+          token: ${{ secrets.NOHUB_DISPATCH }}
+          tag: ${{ github.ref_name }}   # 手动触发带 inputs.tag 时改为 inputs.tag || github.ref_name
+```
+
+action 向 `lizongying/nohub`（或 `target` 指定的 nohub fork）发送 `repository_dispatch`：
+`event_type: release-published`，`client_payload: { repo, tag, host }`。
+
+nohub 的 `.github/workflows/release-dispatch.yml` 收到后：
+
+1. 校验 repo/tag 格式并确认对应 release 真实存在；
+2. 修改 `repos/<host>/<owner>.noml` 中该仓库行的行尾版本注释，如 `'norust',` → `'norust',; v0.1.2`；
+3. 建分支 `chore/release-<repo>-<tag>` 并向 `repos` 分支提 PR；
+4. 后续 `validate → auto-merge → sync`，行尾注释计入条目，只同步该行仓库。
+
+所需 secret：调用方仓库配 `NOHUB_DISPATCH`（对 `lizongying/nohub` 有 `Contents: write`）；
+nohub 仓库自身还需同一 token 带 `Pull requests: write` 以便建 PR。
+其他作者在自己的 nohub fork 上复用同一 action 并传 `target: <author>/nohub`。
 
 ## 删除/回滚 tag（出错时）
 

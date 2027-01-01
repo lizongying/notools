@@ -93,8 +93,10 @@ pos = s.rindex-from(sub, from) ; Reverse index from position
 ok = s.contains(sub)          ; Contains
 ok = s.starts-with(sub)       ; Prefix check
 ok = s.ends-with(sub)         ; Suffix check
-s.to-upper()                  ; Convert to uppercase
-s.to-lower()                  ; Convert to lowercase
+s.to-upper()                  ; Convert to uppercase (reuses output slot)
+s.upper()                     ; Convert to uppercase in place (self)
+s.to-lower()                  ; Convert to lowercase (reuses output slot)
+s.lower()                     ; Convert to lowercase in place (self)
 out = s.trim()                ; Trim leading/trailing whitespace
 out = s.repeat(n)             ; Repeat
 out = s.slice(start, end)     ; Slice
@@ -115,7 +117,7 @@ v = s.to-f64()                ; String to f64 (returns ?f64)
 v = s.to-f32()                ; String to f32 (returns ?f32)
 v = s.to-bool()               ; String "true"/"false" to bool (returns ?bool)
 s = v.to-str()                ; i64 to string (method)
-out = s.reverse()             ; Reverse
+s.reverse()                   ; Reverse in place (copy first for a new value)
 c = s.compare(b)              ; Lexicographic comparison
 n = s.count()                 ; Total code point count
 cp = s.decode-cp()            ; Decode first Unicode code point (method)
@@ -268,7 +270,7 @@ s.fill(val byte)            ; In-place overwrite of the first `len` bytes (lengt
 >
 > The byte-level WRITER `_set-byte` is **std-private** (formerly public `set-byte`, privatized on 2026-11-11): user code cannot call it (it is used only by `str.fill` / `txt.push` inside std). To build a `txt` byte-by-byte, accumulate into a `[]byte` and hand it to `txt.from-bytes(b)` — it copies 1:1, truncates at the 255-byte physical capacity, and sets the byte length from the actual byte count.
 >
-> `str` notes: `s[i] = v` is a compile error (`idxwrite`) — the `with-cap` exemption was revoked on 2026-11-11. Growth is `s.push(c char)` / `s.push-str(s str)` (in-place realloc, doubling; `t.push-str(t)` self-append is safe). Byte-wise construction is `b []byte = with-cap-len(n, n)` + `b[i] = x` + `b.slice(0, k).to-str()`; `s.slice(0, k)` is a CODE-POINT slice while `s.slice-bytes(0, k)` is a BYTE slice.
+> `str` notes: `s[i] = v` is a compile error (`idxwrite`) — the `with-cap` exemption was revoked on 2026-11-11. Growth is `s.push(c char)` / `s.push-str(s str)` (in-place realloc, doubling; `t.push-str(t)` self-append is safe). Byte-wise construction is `b []byte = with-len-cap(n, n)` + `b[i] = x` + `b.slice(0, k).to-str()`; `s.slice(0, k)` is a CODE-POINT slice while `s.slice-bytes(0, k)` is a BYTE slice.
 
 > **`string` union alias (std/str.no):** `string = str | txt` mirrors `num = int | float` (std/num.no, with member aliases in std/int.no and std/float.no). Usable as function parameter/return type — the compiler monomorphizes per concrete argument type (`f__str` / `f__txt`). Same limitations as `num`: no union-typed variables, no member-method calls on the union parameter inside the body (use `len(s)` global or split concrete overloads), and never define alias methods colliding with member names (`string.len` would hijack `str.len`/`txt.len` and self-recurse).
 
@@ -282,7 +284,7 @@ n = []t.len()                  ; Length
 []t.clear()                     ; Clear (len=0, cap/data unchanged)
 v = []t.with-cap(cap)          ; Create new slice with specified capacity (len=0)
 v = []t.with-len(len)          ; Create new slice with specified length (len=cap)
-v = []t.with-cap-len(cap, len) ; Create new slice with specified capacity and length
+v = []t.with-len-cap(cap, len) ; Create new slice with specified capacity and length
 val, new-n = []t.pop()         ; Pop
 found = []t.contains(n, val)   ; Contains (n is length)
 []t.reverse(n)                  ; Reverse first n elements

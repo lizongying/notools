@@ -3,12 +3,10 @@
 ; 本模块是 v0.1.36 之外的**新增文件**，不改动任何已有 nogit 源码。
 ; 远端 refs 通过 Git Smart HTTP v1 协议读取：
 ;   GET <url>/info/refs?service=git-upload-pack
-; 不使用系统 git，也不调用 process.cmd；底层 HTTP 由 nogit/src/httpclient
-; 提供（纯 Nolang net/tls/proxy 实现）。
+; 不使用系统 git，也不调用 process.cmd；底层 HTTP 使用 std net/http
+; （自带 30s 默认超时、3xx 重定向、代理自动识别）。
 ;
 ; 约定：多值返回用 `(..., ok bool)`；失败时 err 给出描述，ok=false。
-
-# nogit/src/httpclient
 
 r-add-i = (a i64, b i64) (out i64) {
     x = a + b
@@ -86,6 +84,32 @@ strip-lf = (s str) (out str) {
     }
 }
 
+; pkt-line 十六進位長度解析（原 nogit/src/httpclient 的 hc-parse-hex）
+hex-value = (ch char) (out i64) {
+    out = -1
+    ch >= 48 && ch <= 57 -> out = ch - 48
+    ch >= 97 && ch <= 102 -> out = ch - 97 + 10
+    ch >= 65 && ch <= 70 -> out = ch - 65 + 10
+}
+
+parse-hex = (s str) (out i64) {
+    out = 0
+    n = s.len-bytes()
+    n == 0 -> return
+    i <- [0..n): {
+        v = hex-value(s[i])
+        v < 0 -> return
+
+        #{overflow=wrap}
+        x = out * 16 + v
+        x: {
+            ok -> out = it
+
+            -> _
+        }
+    }
+}
+
 ; 将 Git Smart HTTP advertisement 解析成 git ls-remote 风格文本。
 parse-advertisement = (body str) (out str) {
     out = ''
@@ -94,7 +118,7 @@ parse-advertisement = (body str) (out str) {
     !! {
         r-add-i(pos, 4) > n -> break
         len-str = slice-to-str(body, pos, r-add-i(pos, 4))
-        pkt-len = httpclient.hc-parse-hex(len-str)
+        pkt-len = parse-hex(len-str)
 
         ; 0000 是 pkt-line flush：服务声明之后就有一个，不能在这里终止解析。
         pkt-len == 0 -> {
@@ -177,7 +201,27 @@ ls-remote = (url str) (out str, err str, ok bool) {
         }
     }
     info-url = base - '/info/refs?service=git-upload-pack'
-    status, body, ferr, good = httpclient.fetch-accept(info-url, 'git/2.39.0', 'application/x-git-upload-pack-advertisement')
+    req = http.request{}
+    req.zero()
+    req.init('GET', info-url, '')
+    _ = req.add-header('User-Agent', 'git/2.39.0')
+    _ = req.add-header('Accept', 'application/x-git-upload-pack-advertisement')
+    resp = http.do-req(req)
+    status = 0
+    body = ''
+    ferr = ''
+    good = false
+    resp: {
+        ok -> {
+            status = it.status-code
+            body = it.body
+            good = true
+        }
+
+        err -> ferr = it.msg()
+
+        nil -> ferr = 'request failed'
+    }
     {
         ! good || status != 200 -> {
             err = 'Command failed: git ls-remote --symref ' - url - '\n' - ferr

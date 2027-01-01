@@ -413,3 +413,30 @@ no build compiler-issues/filter-exports-block/main.no
 - 定位「某函数在 pipeline 哪一阶段消失」时，可在 `CompileTarget` 各 pass 之后临时插入 env-gated 计数；本轮用它把 Issue 7 从 HIR 一路收敛到 `resolveFile`。诊断补丁已全部移除。
 - 编译器测试必须走 `make test`（注入 `StdSigKey`），裸 `go test ./...` 会因签名 key 为空而硬失败；改完编译器源码必须 `make no` 重建并 install 才生效。
 - 本工作区存在并行 session；**HEAD 会被别的 session 推进**（本轮 `compiler-issues/README.md`、21 处适配、`noimg` 修改都已被提交进 `ea8506f` / `62d07ef`）。提交前须 `git status --porcelain` 全量核对改动边界。
+
+---
+
+## Issue 8（2026-12-30）：协程函数返回 `(T, bool)` 元组在 spawn/await 处崩溃
+
+- 最小复现：`compiler-issues/coroutine-tuple-result.no`
+- 期望：`200` / `true`；实际：`signal: bus error`（或 `segmentation fault`）
+- 触发条件：函数体内含（或经调用链传递）`async-yield()`，返回两个非 option 结果 `(i64, bool)`，在同步语境调用触发自动 spawn + await。
+- 对照：同一函数改为返回 `?i64` 则正常输出 `200`。
+- 规避（已用于 `no/src/std/net/http.no` 的 `stream-open` / `stream-next`）：协程式 API 一律返回 option（`?response` / `?str`），以 `nil` 表示失败或结束。
+
+## Issue 9（2027-01-01）：`no build` 规范化写回把同包重复定义删成残块
+
+- 现象：同一包内多个文件定义同名 top-level 函数（历史复制模式，如各文件的 `set-byte-at`）时，`no build` 的规范化写回会去重，但只删掉函数名前缀、保留剩余行与函数体，产生 `残块 = (s str, ...) (out str) {` 形态的**语法残块**（`set-` 四字符被吃掉）。
+- 实测：notools 工作区升级 v0.4.95 适配中，noimg/nogit/notools 共 12 个文件被写成 `-byte-at = ...` 残块，下一次构建全部报 `expected left brace, got LPAREN` [roqeis8q]。
+- 期望：要么完整删除重复定义（含 doc 注释），要么报「duplicate definition」错误让用户自行处理，不应产出无法 parse 的源码。
+- 规避：同包平面作用域下同名函数只保留一份定义；升级适配前先 `git status` 核对，适配过程中避免对含重复定义的包执行会写回的 build。
+
+## v0.4.95 适配期使用错误备忘（2027-01-01，非编译器缺陷）
+
+> 用户裁定：以下三类起初被我记为「编译器问题」，实际全部是**我的使用错误**。留档作为适配检查单；未来编译器会对非法 match 直接报错，届时此类错误无处遁形。
+
+1. **对 plain 值做 option match（最高频）**：位运算（`&`、`|`、`<<`、`>>`）返回 plain、不返回 `?T`；f64 算术按规范返回 plain f64；plain 返回值函数（如 `str-range`）也不能 match。对以上任何一种写 `: { ok -> it -> _ }` 都是非法 match——静默产生 nil/垃圾并继续传播（`str-range` 案例 → `read-symbolic-ref` 恒空 → nogit branch 测试失败；`i & 255` 案例 → 「索引写全 0」假象，Issue 12 因此撤回）。**规则：match 前确认 subject 是 `?T`（索引读、`+ - *` 算术、`?T` 返回函数）；plain 值直接赋值使用。**
+2. **f64 算术是 plain（规范行为）**：`x f64 = af * af` 直接赋值；f64×byte 会把 byte 按符号扩展（byte 200 → -56），byte 改 u8 前混算处显式 `u8` 转换（byte→u8 合法，u8 无 to-f64，需再宽化 i64 后 `.to-f64()`）。
+3. **match 默认臂字面量决定解包型别**：`r = data[i]: { ok -> it -> 0 }` ⇒ r 是 i64；要 byte 用 `-> 0x00`。
+
+回归守卫：`compiler-issues/byte-index-write-i64-rhs.no`（plain 右值时 place-match 与裸索引写均应正确输出 0x00..0x03——证明索引写无缺陷）。

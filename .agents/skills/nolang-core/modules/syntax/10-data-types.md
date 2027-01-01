@@ -268,13 +268,13 @@ cond -> {
 Variable names, function names, struct names, etc. can start with an underscore, followed by hyphens, letters, and digits; cannot start with a digit, cannot end with a hyphen, and cannot have consecutive hyphens.
 
 **Case rules (mandatory):**
-- **Global constants/variables**: **MUST** start with an uppercase letter (e.g. `NO-LANG`, `MAX-SIZE`, `HEX-CHARS`). Private globals use underscore prefix followed by uppercase (e.g. `_NO-LANG`, `_PRIVATE-CONST`). This is a mandatory rule, not a convention. Lowercase top-level variables will be treated as locals by the compiler, causing undefined reference errors.
+- **Global constants/variables**: **MUST** be **ALL uppercase (SCREAMING)** — not merely start with an uppercase letter (e.g. `NO-LANG`, `MAX-SIZE`, `HEX-CHARS`; `Max-Size` and `max-size` are both wrong). The test is "the whole name contains no lowercase letter". Private globals use underscore prefix followed by an all-uppercase name (e.g. `_NO-LANG`, `_PRIVATE-CONST`; `_Private-Const` is rejected). This is a mandatory rule, not a convention. Lowercase top-level variables will be treated as locals by the compiler, causing undefined reference errors.
 - **Local variables, function parameters**: lowercase (e.g. `hex-chars`, `data-len`). Do **NOT** use the `_` prefix for local variables — they are inherently private to their scope and do not need a visibility marker. The `_` prefix is reserved for private globals and FFI private declarations only.
 - **Function names, struct names**: lowercase (e.g. `sha1-block`, `db-mysql`)
 
 **Function naming convention (strongly recommended):**
 - **Do NOT prefix function names with the module name.** Functions within a module should use short, intuitive names. The module prefix is automatically provided by the `ShortName.` prefix during cross-module calls. For example, in `tail.no`, define the entry function as `tail` (not `tail-run`), and helper functions as `atoi` (not `tail-atoi`). This keeps code concise and makes cross-module calls like `tail.tail()` more intuitive.
-- **Entry functions** should use the module name itself (e.g. `ping.no` → `ping`, `cat.no` → `cat`). Cross-module imports look like `# /src/tail.tail`.
+- **Entry functions** should use the module name itself (e.g. `ping.no` → `ping`, `cat.no` → `cat`). Cross-module imports look like `# mypkg/src/tail.tail`.
 - **Avoid keywords**: `match` (conditional match keyword), `awy` (coroutine-group keyword) cannot be used as function names. `run` is no longer reserved. Use the module name directly for entry functions instead.
 
 ```no
@@ -416,6 +416,13 @@ comment line, and when it really is a standalone note (not documentation for wha
 The Nolang standard library provides a rich set of common functionality, including string operations, byte conversions, hash computation, network communication, etc.
 
 **Rule: If the standard library already provides corresponding functionality, reimplementing it yourself is not recommended.** Developers should carefully review the [standard library reference](../m20-std.md) to avoid reinventing the wheel.
+
+**Reuse order — std → nohub → write it yourself.** When the standard library has no matching API, search the
+nohub community registry before writing your own: `no search <keyword>` (find packages), `no info <pkg>`
+(metadata + install/import commands), `no docs <pkg>` (docs URL). Pull in a suitable package with
+`no add <tool>[:<version>]@<host>/<owner>/<repo>` (precompiled AST dependency), or use `no install` with the
+same spec for a binary tool. Only implement it yourself when neither std nor nohub covers the need. See
+[`m20-std.md`](../m20-std.md) §「库选择优先级」.
 
 ```no
 #{fmt-skip}

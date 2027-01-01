@@ -1,5 +1,17 @@
 # 更新日誌
 
+## v0.1.68
+
+- build(ci): bump the pinned Nolang compiler to v0.4.96 in CI and all eight package manifests
+- build(ci): refresh the Windows compiler asset URL and SHA256 checksum for v0.4.96
+- build(ci): update the native Windows diagnostic workflow to the v0.4.96 compiler
+- docs(downstream): update the compiler pin and AST package version notes for v0.4.96
+- refactor(http): replace the local httpclient modules in noagent/nogit/nouv with std net/http
+- refactor(noimg): move text rendering into image.no and remove the standalone text module
+- fix: adapt sources to the v0.4.90-v0.4.96 compiler checks (option, index, overflow, native FFI)
+- fix(test): repair jsonx round-trip and nosync FFI test fixtures for the new compiler
+- chore: sync .agents skills and rules from upstream nolang
+
 ## v0.1.67
 
 - fix(nouv): remove unreachable catch-all option-match arms flagged by v0.4.74 optxarm1

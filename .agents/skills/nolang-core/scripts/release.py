@@ -7,14 +7,21 @@ project or user is hardcoded; `--repo` overrides the detection.
 
 Subcommands
 -----------
+status   Read-only snapshot of the repo: branch, origin, HEAD, ahead/behind
+         vs the upstream (computed from local refs; --fetch refreshes first),
+         last tag, dirty working tree and recent commits. One fixed command
+         instead of ad-hoc `git status && git rev-parse ...` chains. No
+         network unless --fetch is passed.
 plan     Resolve the version to release, list commits since the last tag and
          print the exact commands to run. Never mutates the repo.
          First checks whether the highest local tag has a *published* release
          (/releases/tags/<tag>); if not, the tag push action failed, so it
          REUSES that tag instead of bumping +1 and prints force re-push
-         commands.
-         A dirty working tree is NOT a blocker: pending changes are reported and
-         get committed together with HISTORY.md in the release commit.
+         commands. When the repo has no vX.Y.Z tag at all (fresh repo), the
+         initial version is INITIAL_VERSION (v0.1.0) instead of an error.
+         A dirty working tree is NOT a blocker: pending changes are reported,
+         but are NEVER staged automatically -- add only the paths the user
+         confirms belong to the release (explicit-path `git add`, never -A).
 apply    Prepend a `## vX.Y.Z` section to HISTORY.md and mirror it into the
          docs history pages (CN `docs/docs/history.md` + EN i18n). Enforces
          English, conventional-commit style.
@@ -32,6 +39,7 @@ sync-docs
 
 Usage
 -----
+    release.py status [--repo DIR] [--fetch] [--commits N]
     release.py plan  [--repo DIR] [--version v0.2.33] [--no-release-check]
     release.py apply --version v0.2.33 --body-file /tmp/notes.md [--repo DIR]
     release.py tag   [--repo DIR] [--version v0.2.33] [--force]
@@ -59,6 +67,10 @@ import sys
 TAG_RE = re.compile(r"^v(\d+)\.(\d+)\.(\d+)$")
 HEADER_RE = re.compile(r"^## ")
 HISTORY_FILE = "HISTORY.md"
+# First release of a repo that has no vX.Y.Z tag yet (instead of refusing).
+INITIAL_VERSION = "v0.1.0"
+# `status --fetch` must never hang forever (offline / awaiting key approval).
+FETCH_TIMEOUT_SECONDS = 120
 # Docs history mirrors: CN root docs + English i18n. Each target keeps its own
 # locale frontmatter / title / intro prefix; the `## vX.Y.Z` bullet bodies are
 # identical (English conventional-commit lines) across locales.
@@ -133,6 +145,9 @@ def remote_url(repo: str) -> str:
         text=True,
     )
     return "" if out.returncode != 0 else out.stdout.strip()
+
+
+RELEASE_FILES = (HISTORY_FILE, *(t["path"] for t in DOCS_HISTORY_TARGETS))
 
 
 def releases_url(repo: str, version: str) -> str:
@@ -294,7 +309,9 @@ def resolve_version(
     """
     vers = all_tags(repo)
     if not vers:
-        raise SystemExit("no vX.Y.Z tag found in this repo; refuse to guess")
+        # No vX.Y.Z tag anywhere: this is a fresh repo. Start at INITIAL_VERSION
+        # instead of refusing. An explicit --version still wins (normalized).
+        return (normalize_version(requested) if requested else INITIAL_VERSION), None, ""
     prev_tuple = vers[-1]
     prev = "v%d.%d.%d" % prev_tuple
     if requested:
@@ -422,6 +439,88 @@ def _sync_docs_file(repo: str, version: str, body: str) -> None:
         print(f"{'updated' if existed else 'prepended'} {version} in {path}")
 
 
+def cmd_status(args: argparse.Namespace) -> int:
+    """Print a compact repo snapshot (read-only; network only with --fetch).
+
+    This is the fixed pre-flight probe: branch, origin, HEAD, ahead/behind vs
+    the upstream, last tag, dirty working tree and the last N commits. It
+    replaces ad-hoc `git status && git rev-parse && git fetch && ...` chains
+    that agents otherwise compose from scratch on every run.
+    """
+    repo = args.repo
+
+    def say(label: str, value: str) -> None:
+        print(f"{label + ':':<15}{value}")
+
+    def git(*argv: str) -> subprocess.CompletedProcess:
+        return subprocess.run(
+            ["git", *argv], cwd=repo, capture_output=True, text=True)
+
+    branch = run(repo, "rev-parse", "--abbrev-ref", "HEAD")
+    say("repo", repo)
+    say("branch", branch)
+    say("origin", remote_url(repo) or "(none)")
+
+    head = git("log", "-1", "--format=%h %s")
+    say("head", head.stdout.strip() if head.returncode == 0 else "(unborn)")
+
+    if args.fetch:
+        try:
+            fetched = subprocess.run(
+                ["git", "fetch", "origin"], cwd=repo,
+                capture_output=True, text=True, timeout=FETCH_TIMEOUT_SECONDS)
+        except subprocess.TimeoutExpired:
+            say("fetch", f"TIMED OUT after {FETCH_TIMEOUT_SECONDS}s; "
+                         "sync below may be stale")
+        else:
+            if fetched.returncode == 0:
+                say("fetch", "ok (origin refs refreshed)")
+            else:
+                err = (fetched.stderr or fetched.stdout).strip().splitlines()
+                detail = err[-1] if err else f"rc={fetched.returncode}"
+                say("fetch", f"FAILED ({detail}); sync below may be stale")
+
+    up = git("rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}")
+    ref = up.stdout.strip() if up.returncode == 0 else ""
+    if not ref and branch != "HEAD":
+        cand = f"origin/{branch}"
+        if git("rev-parse", "--verify", "--quiet", cand).returncode == 0:
+            ref = cand
+    if ref:
+        counts = git("rev-list", "--left-right", "--count", f"{ref}...HEAD")
+        if counts.returncode == 0:
+            behind, ahead = counts.stdout.split()
+            stale = "" if args.fetch else "  (local refs; --fetch to refresh)"
+            say("sync", f"{ahead} ahead, {behind} behind {ref}{stale}")
+        else:
+            say("sync", f"cannot compare with {ref}")
+    else:
+        hint = "" if args.fetch else " (run --fetch to refresh remote refs)"
+        say("sync", f"no upstream/remote ref known{hint}")
+
+    desc = git("describe", "--tags", "--abbrev=0")
+    say("last tag", desc.stdout.strip() if desc.returncode == 0 else "(none)")
+
+    dirty = dirty_files(repo)
+    if dirty:
+        say("working tree", f"{len(dirty)} uncommitted change(s)")
+        for line in dirty[:50]:
+            print(f"  {line}")
+        if len(dirty) > 50:
+            print(f"  ... {len(dirty) - 50} more")
+    else:
+        say("working tree", "clean")
+
+    n = max(args.commits, 0)
+    if n:
+        log = git("log", f"-{n}", "--oneline")
+        lines = log.stdout.strip().splitlines() if log.returncode == 0 else []
+        print(f"log (last {len(lines)}):")
+        for line in lines:
+            print(f"  {line}")
+    return 0
+
+
 def cmd_plan(args: argparse.Namespace) -> int:
     repo = args.repo
 
@@ -432,7 +531,7 @@ def cmd_plan(args: argparse.Namespace) -> int:
     print(f"repo:     {repo}")
     print(f"branch:   {run(repo, 'rev-parse', '--abbrev-ref', 'HEAD')}")
     print(f"origin:   {remote_url(repo) or '(none)'}")
-    print(f"last tag: {prev}")
+    print(f"last tag: {prev or '(none)'}")
     print(f"next tag: {version}")
     if args.version and args.version.strip() != version:
         print(f"note:     {args.version.strip()} normalized to {version}")
@@ -442,8 +541,8 @@ def cmd_plan(args: argparse.Namespace) -> int:
     if dirty:
         print(
             f"working tree: {len(dirty)} uncommitted change(s) -- a dirty tree is NOT a blocker;")
-        print("              these pending changes get committed together with HISTORY.md")
-        print("              in the release commit (`git add -A`).")
+        print("              nothing is auto-staged: add only the paths you confirm")
+        print("              belong to this release (explicit `git add`, never -A).")
         for s in dirty[:40]:
             print(f"  {s}")
         if len(dirty) > 40:
@@ -469,9 +568,15 @@ def cmd_plan(args: argparse.Namespace) -> int:
             f"    entry (apply --update-existing), do NOT add a new version section.")
         print()
 
-    commits = run(repo, "log", "--no-merges", "--format=%h %s",
-                  f"{prev}..HEAD").splitlines()
-    print(f"commits since {prev}: {len(commits)}")
+    if prev:
+        commits = run(repo, "log", "--no-merges", "--format=%h %s",
+                      f"{prev}..HEAD").splitlines()
+        since = prev
+    else:
+        commits = run(repo, "log", "--no-merges", "--format=%h %s",
+                      "HEAD").splitlines()
+        since = "repo start (no tag)"
+    print(f"commits since {since}: {len(commits)}")
     for c in commits[:200]:
         print(f"  {c}")
     if len(commits) > 200:
@@ -491,7 +596,8 @@ def cmd_plan(args: argparse.Namespace) -> int:
             f"python3 {script} apply --version {version} --update-existing --body-file /tmp/notes.md")
         print(
             f"python3 {script} body --version {version} > /tmp/release-msg.txt   # commit message = HISTORY.md entry")
-        print("git add -A")
+        print(f"git add {' '.join(RELEASE_FILES)}")
+        print("# then, ONLY if user-confirmed, explicitly add other paths from the dirty list above")
         print("git commit -F /tmp/release-msg.txt")
         print(
             f"python3 {script} tag --version {version} --force   # retarget the tag at HEAD (now incl. new commits)")
@@ -509,7 +615,8 @@ def cmd_plan(args: argparse.Namespace) -> int:
     print(f"cd {repo}")
     print(
         f"python3 {script} body --version {version} > /tmp/release-msg.txt   # commit message = HISTORY.md entry")
-    print("git add -A")
+    print(f"git add {' '.join(RELEASE_FILES)}")
+    print("# then, ONLY if user-confirmed, explicitly add other paths from the dirty list above")
     print("git commit -F /tmp/release-msg.txt")
     print(f"python3 {script} tag --version {version}")
     print(f"git push origin {branch}")
@@ -588,8 +695,8 @@ def cmd_apply(args: argparse.Namespace) -> int:
     _sync_docs_file(repo, version, body)
 
     # After the writes, HISTORY.md and the docs history mirrors are updated.
-    # Any OTHER pending changes are no longer a blocker -- the release commit
-    # uses `git add -A`, so they ride along into the same commit.
+    # Any OTHER pending changes are no longer a blocker -- but nothing is
+    # auto-staged: only user-confirmed paths get an explicit `git add`.
     dirty = dirty_files(repo)
     extra = [
         s for s in dirty
@@ -600,13 +707,13 @@ def cmd_apply(args: argparse.Namespace) -> int:
     ]
     if extra:
         print(
-            f"note: {len(extra)} other uncommitted change(s) present; they will be")
-        print("      committed together with HISTORY.md in the release commit:")
+            f"note: {len(extra)} other uncommitted change(s) present; these are NOT")
+        print("      auto-staged -- add only those you confirm belong to the release:")
         for s in extra[:20]:
             print(f"  {s}")
         if len(extra) > 20:
             print(f"  ... {len(extra) - 20} more")
-    print("working tree ready -- `git add -A` will include HISTORY.md, docs history, and any pending changes")
+    print(f"working tree ready -- stage explicitly with: git add {' '.join(RELEASE_FILES)}")
     return 0
 
 
@@ -740,6 +847,24 @@ def main() -> int:
         help="repo root; defaults to the git toplevel of the current directory",
     )
     sub = ap.add_subparsers(dest="cmd", required=True)
+
+    p = sub.add_parser(
+        "status",
+        help="read-only repo snapshot: branch, sync, last tag, dirty tree, log",
+    )
+    p.add_argument(
+        "--fetch",
+        action="store_true",
+        help="run `git fetch origin` first so ahead/behind uses fresh refs "
+             "(network; an SSH origin may trigger key-access approval)",
+    )
+    p.add_argument(
+        "--commits",
+        type=int,
+        default=5,
+        help="how many recent commits to list (default 5; 0 to skip)",
+    )
+    p.set_defaults(func=cmd_status)
 
     p = sub.add_parser("plan", help="read-only release plan")
     p.add_argument(
