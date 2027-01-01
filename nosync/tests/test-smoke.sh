@@ -3,7 +3,7 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-REAL_BIN="${1:-$ROOT/nosync/dist/nosync}"
+REAL_BIN="${1:-$ROOT/dist/nosync}"
 if [ ! -x "$REAL_BIN" ]; then
   echo "nosync binary missing: $REAL_BIN" >&2
   exit 1
@@ -13,11 +13,11 @@ REAL_BIN="$(cd "$(dirname "$REAL_BIN")" && pwd)/$(basename "$REAL_BIN")"
 mkdir -p "$ROOT/tmp"
 WORK="$(mktemp -d "$ROOT/tmp/nosync-smoke-exit.XXXXXX")"
 trap 'rm -rf "$WORK"' EXIT
-mkdir -p "$WORK/scripts" "$WORK/nosync/dist" "$WORK/tmp"
+mkdir -p "$WORK/scripts" "$WORK/dist" "$WORK/nosync" "$WORK/tmp"
 cp "$ROOT/scripts/smoke.sh" "$WORK/scripts/smoke.sh"
 cp "$ROOT/nosync/main.no" "$WORK/nosync/main.no"
 
-cat > "$WORK/nosync/dist/nosync" <<'WRAPPER'
+cat > "$WORK/dist/nosync" <<'WRAPPER'
 #!/usr/bin/env bash
 set -euo pipefail
 for arg in "$@"; do
@@ -27,7 +27,7 @@ for arg in "$@"; do
 done
 exec "$NOSYNC_REAL_BIN" "$@"
 WRAPPER
-chmod +x "$WORK/nosync/dist/nosync"
+chmod +x "$WORK/dist/nosync"
 
 export NOSYNC_REAL_BIN="$REAL_BIN"
 export NOSYNC_INJECT_RECURSIVE_FAILURE=0

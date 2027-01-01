@@ -3,7 +3,7 @@
 # Local smoke test runner — mirrors the smoke suites in .github/workflows/build.yml.
 #
 # Differences from CI:
-#   * runs against the NATIVE binary in <subproject>/dist/<name> instead of
+#   * runs against the NATIVE binary in dist/<name> instead of
 #     dist/<name>-linux-amd64
 #   * VERSION is read from each subproject's main.no instead of the git tag
 #   * adds Homebrew LLVM to PATH (the `no` build needs llvm-config on PATH)
